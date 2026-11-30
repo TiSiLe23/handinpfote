@@ -391,3 +391,15 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.4; }
   .form { grid-template-columns: 1fr; } .fld.halb { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Anmeldeformular, Einwilligungen (1.1) */
+.chips { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.links-r { display: inline-flex; gap: 14px; align-items: center; }
+.zaehler-z { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 4px 8px; }
+.zaehler-z .zaehler { margin: 0; }
+.zaehler-z .link { font-size: 13px; }
+.fo-vs { margin: 12px 0; border-radius: 14px; overflow: hidden; background: #0b0a24; border: 1px solid var(--line-soft); max-height: 360px; }
+.fo-vs:empty { display: none; }
+.fo-vs canvas { display: block; width: 100%; height: auto; }
+.fo-vs .prev .hint { display: none; }
+.an-karte small + small { display: block; margin-top: 2px; }

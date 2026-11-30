@@ -31,9 +31,16 @@ const LABELS = [
   ['herkunft', 'hund.herkunft'], ['kastriert', 'hund.kastriert'],
   ['krankheitenauffaelligkeiten', 'hund.krankheiten'], ['krankheiten', 'hund.krankheiten'],
   ['chipnummer', 'hund.chip'], ['chipnr', 'hund.chip'], ['transpondernummer', 'hund.chip'],
-  ['alterbeierwerb', '_'], ['ortdatum', '_'], ['datum', '_'], ['unterschrift', '_'], ['unterschriftteilnehmerin', '_'], ['halterinhalter', '_'], ['halterin', '_'],
+  ['alterbeierwerb', 'hund.alterErwerb'], ['ortdatum', '_'], ['datum', '_'], ['unterschrift', '_'], ['unterschriftteilnehmerin', '_'], ['halterinhalter', '_'], ['halterin', '_'],
 ].map(([k, f]) => [norm(k), f]).sort((a, b) => b[0].length - a[0].length);
 const LABEL_MAP = new Map(LABELS);
+
+// Feldnamen des ausfüllbaren Anmeldeformulars (ab 12/2026), die keine Kundenfelder sind
+const FORMFELDER = new Map([
+  ...[1, 2, 3, 4, 5, 6, 7].map((n) => [`modul${n}`, `wunsch:Modul ${n}`]), ['pruefung', 'wunsch:Prüfung'],
+  ['ratebetrag', 'anm.ratenBetrag'], ['ratenbetrag', 'anm.ratenBetrag'], ['ratenmonate', 'anm.ratenAnzahl'], ['ratenanzahl', 'anm.ratenAnzahl'], ['ratenab', 'anm.ratenAb'],
+  ['einmalzahlungbetrag', '_'],
+]);
 
 const AUS = [
   ['therapie', /therapie(begleit)?hund/i],
@@ -63,6 +70,12 @@ function datumIso(s) {
   return `${y}-${String(+m[2]).padStart(2, '0')}-${String(+m[1]).padStart(2, '0')}`;
 }
 
+function betrag(s) {
+  const m = /(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?/.exec(String(s || '').replace(/\s/g, ''));
+  if (!m) return 0;
+  return parseFloat(m[1].replace(/\./g, '') + (m[2] ? '.' + m[2] : ''));
+}
+
 function put(res, feld, wert, quelle) {
   if (!feld || feld === '_') return;
   wert = cleanValue(wert);
@@ -83,6 +96,7 @@ function put(res, feld, wert, quelle) {
     else return;
   }
   if (feld === 'anrede') { if (/frau/i.test(wert)) wert = 'Frau'; else if (/herr/i.test(wert)) wert = 'Herr'; else return; }
+  if (feld.startsWith('einwilligungen.') && feld !== 'einwilligungen.unkenntlich') { if (/nein|nicht/i.test(wert)) wert = 'nein'; else if (/ja|ein/i.test(wert)) wert = 'ja'; else return; }
   if (!res.felder[feld]) { res.felder[feld] = wert; res.quelle[feld] = quelle; }
 }
 
@@ -147,12 +161,26 @@ function ausFormular(res, felder) {
       if (!f.on) continue;
       for (const [id, re] of AUS) if (re.test(name + ' ' + f.value) || n.includes(id)) aus.push(id);
       if (n.includes('kastriert')) put(res, 'hund.kastriert', /nein/i.test(name + ' ' + f.value) ? 'nein' : 'ja', 'Formular');
+      if (n.startsWith('zahlungsart') || n.startsWith('zahlung')) {
+        if (/raten/i.test(name)) res.anmeldung.zahlung = 'raten'; else if (/einmal/i.test(name)) res.anmeldung.zahlung = 'einmal';
+      }
+      const ew = /^einwilligung(info|email|mail|whatsapp|bilder|fotos)/.exec(n);
+      if (ew) put(res, `einwilligungen.${{ info: 'info', email: 'info', mail: 'info', whatsapp: 'whatsapp', bilder: 'bilder', fotos: 'bilder' }[ew[1]]}`, /nein$/.test(n) ? 'nein' : 'ja', 'Formular');
+      if (n.includes('unkenntlich')) put(res, 'einwilligungen.unkenntlich', 'ja', 'Formular');
       if (/\bfrau\b/i.test(name + ' ' + f.value)) put(res, 'anrede', 'Frau', 'Formular');
       if (/\bherr\b/i.test(name + ' ' + f.value)) put(res, 'anrede', 'Herr', 'Formular');
       continue;
     }
     const v = Array.isArray(f.value) ? f.value.join(', ') : String(f.value ?? '');
     if (!v.trim()) continue;
+    const ff = FORMFELDER.get(n);
+    if (ff || /^ortdatum/.test(n)) {
+      if (ff?.startsWith('wunsch:')) res.wunsch.push(`${ff.slice(7)}: ${v.trim()}`);
+      else if (ff === 'anm.ratenBetrag') { const b = betrag(v); if (b > 0) res.anmeldung.ratenBetrag = b; }
+      else if (ff === 'anm.ratenAnzahl') { const z = parseInt(v.replace(/\D/g, ''), 10); if (z > 0 && z < 100) res.anmeldung.ratenAnzahl = z; }
+      else if (ff === 'anm.ratenAb') { const d = datumIso(v); if (d) res.anmeldung.ratenAb = d; else res.hinweise.push(`Beginn der Ratenzahlung „${v.trim()}“ bitte prüfen.`); }
+      continue;
+    }
     let feld = fieldFor(name);
     if (!feld) {
       for (const [k, fl] of LABELS) if (fl !== '_' && k.length >= 4 && n.includes(k)) { feld = fl; break; }
@@ -191,7 +219,7 @@ function ladePdf(pfad) {
 }
 
 export async function analysiere(item) {
-  const res = { felder: {}, quelle: {}, ausbildung: '', ausbildungQuelle: '', hinweise: [], textGefunden: false, scan: false };
+  const res = { felder: {}, quelle: {}, ausbildung: '', ausbildungQuelle: '', hinweise: [], textGefunden: false, scan: false, anmeldung: {}, wunsch: [] };
   let alleTexte = `${item.betreff || ''}\n${item.text || ''}\n${(item.dateien || []).map((d) => d.name).join(' ')}`;
   const ausFormularIds = [];
   for (const d of item.dateien || []) {
@@ -233,6 +261,8 @@ export async function analysiere(item) {
     if (hits.length === 1) { res.ausbildung = hits[0]; res.ausbildungQuelle = 'Text'; }
     else if (hits.length > 1) res.hinweise.push('Im Dokument werden mehrere Ausbildungen genannt – bitte die gewählte Ausbildung prüfen.');
   }
+  if (res.wunsch.length) res.anmeldung.wunschtermine = res.wunsch.join(' · ');
+  if (res.anmeldung.ratenAnzahl || res.anmeldung.ratenBetrag || res.anmeldung.ratenAb) res.anmeldung.zahlung = res.anmeldung.zahlung || 'raten';
   const km = /kurs\s*(\d)\s*\/\s*(20\d\d)/i.exec(alleTexte);
   if (km) res.kurs = `Kurs ${km[1]}/${km[2]}`;
   if (res.scan) res.hinweise.push('Die PDF enthält keinen lesbaren Text (Scan oder Foto). Bitte die Angaben aus der Vorschau übernehmen.');

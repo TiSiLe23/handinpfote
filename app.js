@@ -7,7 +7,8 @@ import {
 } from './lib.js';
 import * as X from './dbx.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
+const FORMULAR_REL = 'Vorlagen/Anmeldeformular Hand in Pfote.pdf';
 const AUS_FARBE = { besuch: '#46e0d0', schul: '#a98bff', therapie: '#ff9bd2' };
 const STATUS_AN = { angemeldet: 'angemeldet', bestanden: 'bestanden', nicht_bestanden: 'nicht bestanden', abgemeldet: 'abgemeldet' };
 const TERMINARTEN = ['Orientierungsseminar', 'Teameinschätzung', 'Videotag (Rezertifizierung)', 'Einzeltraining', 'Veranstaltung', 'Sonstiges'];
@@ -70,12 +71,29 @@ function vorschlagKurs(ausId) {
   for (const { k } of kand) if (!a || (belegung(k)[ausId] || 0) < (a.maxTN || 99)) return k.id;
   return kand[0]?.k.id || '';
 }
-function preisFuer(a, jahr) {
-  let best = 0, ab = -1;
-  for (const p of a?.preise || []) if (p.ab <= jahr && p.ab > ab) { best = p.betrag; ab = p.ab; }
-  if (ab < 0 && a?.preise?.length) best = a.preise[0].betrag;
-  return best;
+function preisFuer(a, jahr, zahlung = '') {
+  let best = null, ab = -1;
+  for (const p of a?.preise || []) if (p.ab <= jahr && p.ab > ab) { best = p; ab = p.ab; }
+  if (ab < 0 && a?.preise?.length) best = a.preise[0];
+  if (!best) return 0;
+  return zahlung === 'raten' && best.raten > 0 ? best.raten : best.betrag;
 }
+const EW_OPTS = [['', '– keine Angabe –'], ['ja', 'willigt ein'], ['nein', 'willigt nicht ein']];
+const ZAHL_OPTS = [['', '– keine Angabe –'], ['einmal', 'Einmalzahlung'], ['raten', 'Ratenzahlung']];
+function zahlText(an) {
+  if (an.zahlung === 'einmal') return 'Einmalzahlung';
+  if (an.zahlung !== 'raten') return '';
+  const t = [an.ratenAnzahl ? `${an.ratenAnzahl} × ${an.ratenBetrag ? eur(an.ratenBetrag) : 'Rate'}` : an.ratenBetrag ? `à ${eur(an.ratenBetrag)}` : '', an.ratenAb ? `ab ${dd(an.ratenAb)}` : ''].filter(Boolean).join(' ');
+  return 'Ratenzahlung' + (t ? ` · ${t}` : '');
+}
+function ewChips(k) {
+  const e = k.einwilligungen || {};
+  if (!e.info && !e.whatsapp && !e.bilder && !e.unkenntlich) return '';
+  const c = (l, v) => `<span class="chip ${v === 'ja' ? 'ok' : v === 'nein' ? 'bad' : ''}">${l} ${v === 'ja' ? '✓' : v === 'nein' ? '✗' : '?'}</span>`;
+  return `<span class="chips">${c('E-Mail-Infos', e.info)}${c('WhatsApp', e.whatsapp)}${c('Bilder', e.bilder)}${e.unkenntlich ? '<span class="chip warte">unkenntlich</span>' : ''}</span>`;
+}
+// Anmeldungs-Angaben laut Formular (für Aufträge an den PC)
+const zahlArgs = (d) => (d.zahlung ? { zahlung: d.zahlung, ratenAnzahl: d.zahlung === 'raten' ? +d.ratenAnzahl || 0 : 0, ratenBetrag: d.zahlung === 'raten' ? +d.ratenBetrag || 0 : 0, ratenAb: d.zahlung === 'raten' ? d.ratenAb || '' : '' } : {});
 function rezertFaellig(an) {
   if (an.status !== 'bestanden' || !an.bestanden) return '';
   const a = aus(an.ausbildungId);
@@ -165,7 +183,7 @@ function anwenden(s, a, wo) {
     case 'handyKunde': {
       let k = g.kunde?.id ? byId(s.kunden, g.kunde.id) : null;
       if (k) Object.assign(k, clone(g.kunde), P); else k = neuerKunde(g.kunde);
-      if (g.ausbildungId) neueAnmeldung(k.id, { ausbildungId: g.ausbildungId, kursId: g.kursId });
+      if (g.ausbildungId) neueAnmeldung(k.id, { ausbildungId: g.ausbildungId, kursId: g.kursId, zahlung: g.zahlung || '', ratenAnzahl: g.ratenAnzahl || 0, ratenBetrag: g.ratenBetrag || 0, ratenAb: g.ratenAb || '' });
       break;
     }
     case 'save':
@@ -195,8 +213,8 @@ function anwenden(s, a, wo) {
       const e = byId(s.eingang, g.id);
       if (e) Object.assign(e, { status: 'uebernommen' }, P);
       let k = g.kundeId ? byId(s.kunden, g.kundeId) : null;
-      if (k) Object.assign(k, P); else k = neuerKunde(g.kunde);
-      if (g.ausbildungId) neueAnmeldung(k.id, { ausbildungId: g.ausbildungId, kursId: g.kursId });
+      if (k) Object.assign(k, g.kunde?.vorname || g.kunde?.nachname ? clone(g.kunde) : {}, { id: k.id }, P); else k = neuerKunde(g.kunde);
+      if (g.ausbildungId) neueAnmeldung(k.id, { ausbildungId: g.ausbildungId, kursId: g.kursId, zahlung: g.zahlung || '', ratenAnzahl: g.ratenAnzahl || 0, ratenBetrag: g.ratenBetrag || 0, ratenAb: g.ratenAb || '', wunschtermine: g.wunschtermine || '' });
       break;
     }
     case 'eingangIgnorieren': { const e = byId(s.eingang, g.id); if (e) Object.assign(e, { status: g.zurueck ? 'neu' : 'ignoriert' }, P); break; }
@@ -229,9 +247,9 @@ const NAV = [['start', 'Übersicht', 'home'], ['kalender', 'Kalender', 'cal'], [
 const GRUPPE = { kunde: 'kunden', foto: 'eingang', pe: 'eingang' };
 const TITEL = { start: 'Übersicht', kalender: 'Kalender', kunden: 'Kunden', kunde: 'Kunde', eingang: 'Posteingang', pe: 'Vertrag', foto: 'Vertrag fotografieren', mehr: 'Mehr',
   rechnungen: 'Rechnungen', rechnung: 'Rechnung', rezert: 'Rezertifizierung', kurse: 'Kurse', kurs: 'Kurs', ausbildungen: 'Ausbildungen', versand: 'E-Mail-Versand',
-  auftraege: 'Änderungen', verbindung: 'Verbindung', datei: 'Datei', einrichten: 'Einrichten' };
+  auftraege: 'Änderungen', verbindung: 'Verbindung', datei: 'Datei', einrichten: 'Einrichten', formular: 'Anmeldeformular' };
 const ZURUECK = { kunde: '#/kunden', pe: '#/eingang', foto: '#/eingang', rechnungen: '#/mehr', rechnung: '#/rechnungen', rezert: '#/mehr', kurse: '#/mehr', kurs: '#/kurse',
-  ausbildungen: '#/mehr', versand: '#/mehr', auftraege: '#/mehr', verbindung: '#/mehr' };
+  ausbildungen: '#/mehr', versand: '#/mehr', auftraege: '#/mehr', verbindung: '#/mehr', formular: '#/mehr' };
 
 function route() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -241,7 +259,7 @@ function route() {
 
 function kopf(r) {
   const z = X.zustand;
-  const back = r.p === 'datei' ? 'javascript:history.back()' : ZURUECK[r.p];
+  const back = r.p === 'datei' || (r.p === 'formular' && r.id) ? 'javascript:history.back()' : ZURUECK[r.p];
   const syncTxt = z.laeuft ? 'gleicht ab …' : z.fehler ? 'nicht aktuell' : z.stand ? `Stand ${zeit(z.stand)}` : '';
   return `${back ? `<a class="ibtn zurueck" href="${back}" aria-label="Zurück">${ic('left', 22)}</a>` : `<a class="marke" href="#/" aria-label="Übersicht">${LOGO}</a>`}
     <div class="kopf-t"><b>${esc(TITEL[r.p] || 'Hand in Pfote')}</b><small>${r.p === 'start' ? 'Hand in Pfote · Kursverwaltung' : esc(syncTxt)}</small></div>
@@ -310,6 +328,7 @@ function seite(r) {
     case 'auftraege': return pAuftraege();
     case 'verbindung': return pVerbindung();
     case 'datei': return pDatei(r.id);
+    case 'formular': return pFormular(r.id);
   }
   return `<div class="leer">Seite nicht gefunden. <a href="#/">Zur Übersicht</a></div>`;
 }
@@ -434,7 +453,7 @@ function pKunden() {
   });
   return `<div class="suche">${ic('search', 18)}<input type="search" placeholder="Name, Hund, Ort, Nr. …" value="${esc(ui.kSuche)}" data-live="kSuche" enterkeyhint="search"></div>
     ${seg('kFilter', ui.kFilter, [['alle', 'Alle'], ['ausbildung', 'In Ausbildung'], ['zert', 'Zertifiziert'], ['rezert', 'Rezert.']])}
-    <p class="zaehler">${liste.length} von ${S.kunden.length} Kunden</p>
+    <div class="zaehler-z"><p class="zaehler">${liste.length} von ${S.kunden.length} Kunden</p><a class="link" href="#/formular">${ic('send', 16)} Anmeldeformular</a></div>
     <div class="liste karte flach" id="kliste">${zeilen.join('') || '<p class="leer">Keine Kunden gefunden.</p>'}</div>
     ${fabAct('kundeNeu', 'plus', 'Neuer Kunde')}`;
 }
@@ -460,6 +479,7 @@ function pKunde(id) {
     }
     return `<div class="an-karte" style="--c:${AUS_FARBE[an.ausbildungId] || '#8b6cf0'}"><div class="an-k"><b>${esc(a?.name || '?')}</b>${an._p ? wartet(an) : anStatusChip(an)}</div>
       <small>${esc(kk?.name || '?')}${z.von ? ` · ${range(z.von, z.bis)}` : ''}${kk?.ort ? ` · ${esc(kk.ort)}` : ''}</small>
+      ${zahlText(an) ? `<small>${esc(zahlText(an))}</small>` : ''}${an.wunschtermine ? `<small>Wunsch: ${esc(an.wunschtermine)}</small>` : ''}
       <div class="an-info">${an.bestanden ? `<span>bestanden am ${dd(an.bestanden)}</span>` : ''}${due ? `<span class="${due < heute() ? 'rot' : due <= addDays(heute(), 60) ? 'gelb' : ''}">Rezertifizierung ${dd(due)}</span>` : ''}
         ${r ? `<a href="#/rechnung/${r.id}">${esc(r.nr || 'Rechnung')} · ${eur(r.summe)} ${reChip(r)}</a>` : ''}</div>
       ${knoepfe.length ? `<div class="an-btns">${knoepfe.join('')}</div>` : ''}</div>`;
@@ -475,7 +495,7 @@ function pKunde(id) {
       ${k.email ? `<a class="akt" href="mailto:${esc(k.email)}">${ic('mail')}<span>E-Mail</span></a>` : `<span class="akt aus">${ic('mail')}<span>E-Mail</span></span>`}
       ${k.id.startsWith('p:') ? '' : `<button class="akt" data-act="kundeBearbeiten" data-id="${k.id}">${ic('edit')}<span>Bearbeiten</span></button>`}
     </div>
-    <section class="karte"><div class="karte-h"><h2>Anmeldungen</h2>${k.id.startsWith('p:') ? '' : `<button class="link" data-act="anNeu" data-id="${k.id}">${ic('plus', 16)} Anmeldung</button>`}</div>
+    <section class="karte"><div class="karte-h"><h2>Anmeldungen</h2>${k.id.startsWith('p:') ? '' : `<span class="links-r"><a class="link" href="#/formular/${k.id}">${ic('send', 16)} Formular</a><button class="link" data-act="anNeu" data-id="${k.id}">${ic('plus', 16)} Anmeldung</button></span>`}</div>
       ${anKarten || '<p class="leer">Noch keine Anmeldung.</p>'}</section>
     <section class="karte"><h2>Kontakt</h2>${kv([
       ['Anschrift', esc([k.strasse, `${k.plz || ''} ${k.ort || ''}`.trim()].filter(Boolean).join(', '))],
@@ -484,9 +504,10 @@ function pKunde(id) {
       ['E-Mail', k.email ? `<a href="mailto:${esc(k.email)}">${esc(k.email)}</a>` : '<span class="gelb">fehlt – keine Rechnung per E-Mail</span>'],
       ['E-Mail 2', esc(k.email2 || '')], ['Geburtsdatum', dd(k.geburtsdatum)], ['Beruf', esc(k.beruf || '')],
       ['Rechnung an', esc(k.rechnungsadresse || '').replace(/\n/g, '<br>')], ['Erinnerungen', k.keineErinnerung ? 'abbestellt' : ''],
+      ['Einwilligungen', ewChips(k)],
     ])}</section>
     <section class="karte"><h2>Hund</h2>${kv([['Name', esc(h.name || '')], ['Rasse', esc(h.rasse || '')], ['Merkmale', esc(h.merkmale || '')], ['Geboren', dd(h.geburtsdatum)],
-      ['Kastriert', esc(h.kastriert || '')], ['Chip', esc(h.chip || '')], ['Herkunft', esc(h.herkunft || '')], ['Gesundheit', esc(h.krankheiten || '')]]) || '<p class="leer">Keine Angaben.</p>'}</section>
+      ['Kastriert', esc(h.kastriert || '')], ['Chip', esc(h.chip || '')], ['Herkunft', esc(h.herkunft || '')], ['Alter bei Erwerb', esc(h.alterErwerb || '')], ['Gesundheit', esc(h.krankheiten || '')]]) || '<p class="leer">Keine Angaben.</p>'}</section>
     ${res.length ? `<section class="karte"><h2>Rechnungen</h2><div class="liste">${res.map((r) => zeile({ href: `#/rechnung/${r.id}`, links: `<span class="zi">${ic('receipt')}</span>`, titel: `${esc(r.nr || 'vorgemerkt')} · ${eur(r.summe)}`, sub: dd(r.datum), rechts: reChip(r) })).join('')}</div></section>` : ''}
     ${k.notizen ? `<section class="karte"><h2>Notizen</h2><p class="text">${esc(k.notizen).replace(/\n/g, '<br>')}</p></section>` : ''}
     <section class="karte"><div class="karte-h"><h2>Dateien im Kundenordner</h2>${df && !df.fehler ? `<button class="link" data-act="dateienNeu" data-id="${k.id}">${ic('refresh', 16)}</button>` : ''}</div>${dateien}</section>`;
@@ -509,18 +530,21 @@ async function ladeDateien(k) {
 }
 
 // ---------- Kunde anlegen / bearbeiten ----------
-const leerKunde = () => ({ id: '', anrede: '', vorname: '', nachname: '', strasse: '', plz: '', ort: '', email: '', email2: '', telefon: '', mobil: '', beruf: '', geburtsdatum: '', hund: {}, notizen: '', rechnungsadresse: '', keineErinnerung: false });
+const leerKunde = () => ({ id: '', anrede: '', vorname: '', nachname: '', strasse: '', plz: '', ort: '', email: '', email2: '', telefon: '', mobil: '', beruf: '', geburtsdatum: '', hund: {}, notizen: '', rechnungsadresse: '', keineErinnerung: false, einwilligungen: {} });
 const KFELDER = [['anrede', 'Anrede'], ['vorname', 'Vorname'], ['nachname', 'Nachname'], ['strasse', 'Straße, Hausnummer'], ['plz', 'PLZ', 'halb', 'tel'], ['ort', 'Ort', 'halb'],
   ['email', 'E-Mail', '', 'email'], ['telefon', 'Telefon', 'halb', 'tel'], ['mobil', 'Mobil', 'halb', 'tel'], ['geburtsdatum', 'Geburtsdatum', 'halb', 'date'], ['beruf', 'Beruf', 'halb']];
 const HFELDER = [['hund.name', 'Name des Hundes'], ['hund.rasse', 'Rasse / Mischung'], ['hund.merkmale', 'Geschlecht, Größe, Gewicht'], ['hund.geburtsdatum', 'Geburtsdatum', 'halb', 'date'],
-  ['hund.kastriert', 'Kastriert', 'halb'], ['hund.chip', 'Chip-Nr.', 'halb'], ['hund.herkunft', 'Herkunft', 'halb'], ['hund.krankheiten', 'Krankheiten / Auffälligkeiten']];
+  ['hund.kastriert', 'Kastriert', 'halb'], ['hund.chip', 'Chip-Nr.', 'halb'], ['hund.herkunft', 'Herkunft', 'halb'], ['hund.alterErwerb', 'Alter bei Erwerb', 'halb'], ['hund.krankheiten', 'Krankheiten / Auffälligkeiten']];
 function kundenFelder(R, b, erkannt = {}) {
   const F = (arr) => arr.map(([f, l, cls = '', type = 'text']) => {
     const mark = erkannt[f] ? ' <i class="erk" title="erkannt">●</i>' : '';
     const w = f === 'anrede' ? sel(R, `${b}.${f}`, [['', '–'], ['Frau', 'Frau'], ['Herr', 'Herr']]) : f === 'hund.kastriert' ? sel(R, `${b}.${f}`, [['', '–'], ['ja', 'ja'], ['nein', 'nein']]) : inp(R, `${b}.${f}`, { type });
     return fld(l + mark, w, cls + (erkannt[f] ? ' erkannt' : ''));
   }).join('');
-  return `<h3>Halterin / Halter</h3><div class="form">${F(KFELDER)}</div><h3>Hund</h3><div class="form">${F(HFELDER)}</div>`;
+  const E = (f, l) => fld(l + (erkannt[f] ? ' <i class="erk" title="erkannt">●</i>' : ''), sel(R, `${b}.${f}`, EW_OPTS), 'halb' + (erkannt[f] ? ' erkannt' : ''));
+  return `<h3>Halterin / Halter</h3><div class="form">${F(KFELDER)}</div><h3>Hund</h3><div class="form">${F(HFELDER)}</div>
+    <h3>Einwilligungen</h3><div class="form">${E('einwilligungen.info', 'Infos per E-Mail')}${E('einwilligungen.whatsapp', 'WhatsApp')}${E('einwilligungen.bilder', 'Bilder')}</div>
+    ${sw(R, `${b}.einwilligungen.unkenntlich`, 'Auf Bildern unkenntlich machen')}`;
 }
 function ausbildungKursFelder(R, b, { rechnung = true } = {}) {
   const d = getPath(R, b);
@@ -528,16 +552,21 @@ function ausbildungKursFelder(R, b, { rechnung = true } = {}) {
   const kurse = [...S.kurse].filter((k) => (zeitraum(k).bis || '9999') >= heute() || k.id === d.kursId).sort((x, y) => (zeitraum(x).von || '9').localeCompare(zeitraum(y).von || '9'));
   const kursOpt = kurse.map((k) => { const z = zeitraum(k, a); const bel = a ? ` · ${belegung(k)[a.id] || 0}/${a.maxTN || '–'}` : ''; return [k.id, `${k.name}${z.von ? ' · ab ' + dd(z.von) : ''}${bel}`]; });
   const k = kurs(d.kursId);
-  const preis = a && k ? preisFuer(a, +k.jahr) : 0;
+  const preis = a && k ? preisFuer(a, +k.jahr, d.zahlung) : 0;
   return `<div class="form">${fld('Ausbildung', sel(R, `${b}.ausbildungId`, [['', '– keine Anmeldung –'], ...S.ausbildungen.map((x) => [x.id, x.name])], { attrs: 'data-r="ausbildung"' }))}
-    ${d.ausbildungId ? fld('Kurs', sel(R, `${b}.kursId`, [['', '– bitte wählen –'], ...kursOpt], { attrs: 'data-r="1"' })) : ''}</div>
-    ${d.ausbildungId && preis ? `<p class="hint">Preis laut Ausbildung: ${eur(preis)}</p>` : ''}
+    ${d.ausbildungId ? fld('Kurs', sel(R, `${b}.kursId`, [['', '– bitte wählen –'], ...kursOpt], { attrs: 'data-r="1"' })) : ''}
+    ${d.ausbildungId ? fld('Zahlung' + (d.zahlErkannt ? ' <i class="erk">●</i>' : ''), sel(R, `${b}.zahlung`, ZAHL_OPTS, { attrs: 'data-r="1"' }), d.zahlErkannt ? 'erkannt' : '') : ''}
+    ${d.ausbildungId && d.zahlung === 'raten' ? `${fld('Anzahl Raten', inp(R, `${b}.ratenAnzahl`, { type: 'number', t: 'int' }), 'halb')}${fld('je Rate €', inp(R, `${b}.ratenBetrag`, { type: 'number' }), 'halb')}${fld('Erste Rate am', inp(R, `${b}.ratenAb`, { type: 'date' }), 'halb')}` : ''}
+    ${d.ausbildungId && d.wunschtermine !== undefined ? fld('Wunschtermine laut Formular', inp(R, `${b}.wunschtermine`)) : ''}</div>
+    ${d.ausbildungId && preis ? `<p class="hint">Preis laut Ausbildung: ${eur(preis)}${d.zahlung === 'raten' ? ' (Ratenzahlung)' : ''}</p>` : ''}
     ${d.ausbildungId && rechnung ? sw(R, `${b}.rechnung`, 'Rechnung gleich erstellen und senden', 'per E-Mail über GMX, sobald der PC den Auftrag ausführt') : ''}`;
 }
 function kundeSheet(k0) {
   const neu = !k0;
   ui.d.k = neu ? leerKunde() : ohneMarken(k0);
-  ui.d.kan = { ausbildungId: '', kursId: '', rechnung: true };
+  ui.d.k.hund = ui.d.k.hund || {};
+  ui.d.k.einwilligungen = ui.d.k.einwilligungen || {};
+  ui.d.kan = { ausbildungId: '', kursId: '', rechnung: true, zahlung: '' };
   oeffneSheet(() => ({
     title: neu ? 'Neuer Kunde' : 'Kunde bearbeiten',
     body: `${kundenFelder(ui.d, 'k')}<h3>Weiteres</h3><div class="form">${fld('Abweichende Rechnungsanschrift (optional)', area(ui.d, 'k.rechnungsadresse', { rows: 3 }))}${fld('Notizen', area(ui.d, 'k.notizen', { rows: 3 }))}</div>
@@ -579,12 +608,12 @@ function findeKunde(f) {
   return null;
 }
 function peEntwurf(e) {
-  if (!ui.pe[e.id]) ui.pe[e.id] = { modus: 'neu', kundeId: '', kunde: leerKunde(), ausbildungId: '', kursId: '', rechnung: true, beruehrt: {}, erkannt: {} };
+  if (!ui.pe[e.id]) ui.pe[e.id] = { modus: 'neu', kundeId: '', kunde: leerKunde(), ausbildungId: '', kursId: '', rechnung: true, beruehrt: {}, erkannt: {}, zahlung: '', wunschtermine: '' };
   const d = ui.pe[e.id];
   const vorbelegen = (felder, quelle) => {
     for (const [f, v] of Object.entries(felder || {})) {
       if (!v || d.beruehrt['kunde.' + f]) continue;
-      if (!getPath(d.kunde, f)) { setPath(d.kunde, f, v); d.erkannt[f] = quelle; }
+      if (!getPath(d.kunde, f)) { setPath(d.kunde, f, f === 'einwilligungen.unkenntlich' ? v === 'ja' || v === true : v); d.erkannt[f] = quelle; }
     }
   };
   if (!d.vorbelegt) {
@@ -596,6 +625,10 @@ function peEntwurf(e) {
   if (an && an !== 'laeuft' && !d.analyseUebernommen) {
     d.analyseUebernommen = true;
     vorbelegen(an.felder, 'Dokument');
+    if (Object.keys(an.felder || {}).some((f) => f.startsWith('einwilligungen.'))) d.kunde.einwilligungen.stand = (e.empfangen || '').slice(0, 10) || heute();
+    const am = an.anmeldung || {};
+    if (am.zahlung && !d.zahlung) { Object.assign(d, { zahlung: am.zahlung, ratenAnzahl: am.ratenAnzahl || 0, ratenBetrag: am.ratenBetrag || 0, ratenAb: am.ratenAb || '' }); d.zahlErkannt = true; }
+    if (am.wunschtermine && !d.wunschtermine) d.wunschtermine = am.wunschtermine;
     if (an.ausbildung && !d.ausbildungId) { d.ausbildungId = an.ausbildung; d.erkanntAus = true; }
     if (an.kurs && !d.kursId) d.kursId = S.kurse.find((k) => k.name === an.kurs)?.id || '';
     const tr = findeKunde(d.kunde);
@@ -747,6 +780,7 @@ function pMehr() {
       ${p('#/rezert', 'award', 'Rezertifizierung', `${rz} in den nächsten 90 Tagen`)}
       ${p('#/kurse', 'cap', 'Kurse', 'Termine, Teilnehmer, Prüfungsergebnisse')}
       ${p('#/ausbildungen', 'layers', 'Ausbildungen & Preise', `${S.ausbildungen.length} Ausbildungen`)}
+      ${p('#/formular', 'file', 'Anmeldeformular', 'ausfüllbares PDF teilen oder per E-Mail senden')}
       ${p('#/versand', 'send', 'E-Mail-Versand', fj ? `${fj} zur Freigabe oder mit Fehler` : 'Versandplan und gesendete E-Mails', fj ? `<em class="zahl">${fj}</em>` : '')}
     </div>
     <div class="liste karte flach">
@@ -754,6 +788,44 @@ function pMehr() {
       ${p('#/verbindung', 'cloud', 'Verbindung & Daten', pc?.zeit ? `PC zuletzt aktiv ${vorWann(pc.zeit)}` : 'Dropbox, PC, App')}
     </div>
     <p class="hint mitte">Hand in Pfote · Handy-App ${VERSION}</p>`;
+}
+
+// ================= Anmeldeformular =================
+function pFormular(kundeId) {
+  const k = kundeId ? kunde(kundeId) : null;
+  if (!ui.d.fo || ui.d.fo.fuer !== kundeId) ui.d.fo = { fuer: kundeId, kundeId: k?.id || '', an: k?.email || '' };
+  const f = ui.formular || {};
+  if (!f.laedt && !f.datei && !f.fehler) after.push(formularLaden);
+  after.push(formularVorschau);
+  const kOpts = [['', '– Interessent/in (noch kein Kunde) –'], ...[...S.kunden].filter((x) => !x._p).sort((a, b) => kNameSort(a).localeCompare(kNameSort(b))).map((x) => [x.id, `${kName(x)} (${x.nr})`])];
+  const fehlt = f.fehler === 'not_found';
+  return `${fehlt ? `<div class="note bad">${ic('alert')}<p>Das Formular liegt noch nicht in der Dropbox. Bitte am PC das Programm „Hand in Pfote“ ab Version 1.2 einmal starten – es legt das Formular im Ordner „Vorlagen“ ab.</p></div>` : f.fehler ? `<div class="note bad">${ic('alert')}<p>${esc(f.fehler)}</p></div>` : ''}
+    <section class="karte"><h2>Ausfüllbares Anmeldeformular</h2>
+      <p class="hint">Die Interessentin füllt die PDF am Computer oder Handy aus und schickt sie zurück. Der Posteingang liest dann alle Angaben aus – auch Zahlungsart, Wunschtermine und Einwilligungen.</p>
+      <div id="fo-vs" class="fo-vs">${f.datei ? '' : fehlt ? '' : '<div class="laden"><div class="spinner"></div></div>'}</div>
+      <div class="knoepfe senkrecht">${btn('formularTeilen', 'Teilen – WhatsApp, E-Mail …', { icon: 'send', cls: 'primary block', dis: fehlt })}
+        <a class="btn block ${fehlt ? 'aus' : ''}" href="#/datei/${encodeURIComponent(FORMULAR_REL)}">${ic('file', 18)}<span>Ansehen</span></a></div></section>
+    <section class="karte"><h2>Per E-Mail über GMX senden</h2>
+      <p class="hint">Der PC sendet die E-Mail mit der Vorlage aus „Einstellungen › Vorlagen“ – mit Absender ${esc(S.settings?.mail?.adresse || 'GMX')}.</p>
+      <div class="form">${fld('Für Kunde (optional)', sel(ui.d, 'fo.kundeId', kOpts, { attrs: 'data-r="formularKunde"' }))}${fld('An (E-Mail)', inp(ui.d, 'fo.an', { type: 'email', ph: 'name@beispiel.de' }))}</div>
+      ${btn('formularGmx', 'Über GMX senden', { icon: 'mail', cls: 'block' })}</section>`;
+}
+async function formularLaden() {
+  ui.formular = { laedt: true };
+  try {
+    const blob = await X.herunterladen(X.voll(FORMULAR_REL));
+    ui.formular = { datei: new File([blob], 'Anmeldeformular Hand in Pfote.pdf', { type: 'application/pdf' }) };
+  } catch (e) { ui.formular = { fehler: e.tag === 'not_found' ? 'not_found' : e.message }; }
+  if (route().p === 'formular') render();
+}
+async function formularVorschau() {
+  const box = $('#fo-vs');
+  if (!box || !ui.formular?.datei || box.dataset.ok) return;
+  box.dataset.ok = '1';
+  try {
+    const node = await (await erkennung()).vorschau({ name: 'Anmeldeformular.pdf', pfad: FORMULAR_REL, typ: '.pdf' }, Math.min(520, box.clientWidth || 320), 1);
+    const z = $('#fo-vs'); if (z) { z.innerHTML = ''; z.appendChild(node); }
+  } catch { box.innerHTML = ''; }
 }
 
 // ================= Rechnungen =================
@@ -1020,7 +1092,7 @@ function terminSheet(t) {
 }
 
 function anmeldungSheet(an0, kundeId) {
-  ui.d.an = an0 ? { ...ohneMarken(an0), rechnung: false } : { id: '', kundeId, ausbildungId: '', kursId: '', status: 'angemeldet', bestanden: '', preis: 0, notiz: '', rechnung: true };
+  ui.d.an = an0 ? { zahlung: '', wunschtermine: '', ...ohneMarken(an0), rechnung: false } : { id: '', kundeId, ausbildungId: '', kursId: '', status: 'angemeldet', bestanden: '', preis: 0, notiz: '', rechnung: true, zahlung: '', wunschtermine: '' };
   const kopf = () => {
     const d = ui.d.an;
     const a = aus(d.ausbildungId), k = kurs(d.kursId);
@@ -1028,7 +1100,9 @@ function anmeldungSheet(an0, kundeId) {
       ${fld('Kurs', sel(ui.d, 'an.kursId', [...S.kurse].sort((x, y) => (zeitraum(x).von || '9').localeCompare(zeitraum(y).von || '9')).map((x) => [x.id, `${x.name} · ab ${dd(zeitraum(x).von)}`])))}</div>`
       : ausbildungKursFelder(ui.d, 'an')}
       <div class="form">${an0 ? fld('Status', sel(ui.d, 'an.status', Object.entries(STATUS_AN), { attrs: 'data-r="1"' }), 'halb') : ''}${d.status === 'bestanden' ? fld('Bestanden am', inp(ui.d, 'an.bestanden', { type: 'date' }), 'halb') : ''}
-      ${fld(`Preis € (leer = ${a && k ? eur(preisFuer(a, +k.jahr)) : 'laut Ausbildung'})`, inp(ui.d, 'an.preis', { type: 'number' }), 'halb')}${fld('Notiz', inp(ui.d, 'an.notiz'))}</div>`;
+      ${an0 ? fld('Zahlung', sel(ui.d, 'an.zahlung', ZAHL_OPTS, { attrs: 'data-r="1"' }), 'halb') : ''}${fld(`Preis € (leer = ${a && k ? eur(preisFuer(a, +k.jahr, d.zahlung)) : 'laut Ausbildung'})`, inp(ui.d, 'an.preis', { type: 'number' }), 'halb')}
+      ${an0 && d.zahlung === 'raten' ? `${fld('Anzahl Raten', inp(ui.d, 'an.ratenAnzahl', { type: 'number', t: 'int' }), 'halb')}${fld('je Rate €', inp(ui.d, 'an.ratenBetrag', { type: 'number' }), 'halb')}${fld('Erste Rate am', inp(ui.d, 'an.ratenAb', { type: 'date' }), 'halb')}` : ''}
+      ${fld('Notiz', inp(ui.d, 'an.notiz'))}</div>`;
   };
   oeffneSheet(() => ({
     title: an0 ? 'Anmeldung bearbeiten' : 'Neue Anmeldung',
@@ -1083,6 +1157,31 @@ const A = {
   kalMonat: (el) => { const [y, m] = ui.kalMonat.split('-').map(Number); const d = new Date(y, m - 1 + +el.dataset.n, 1); ui.kalMonat = iso(d).slice(0, 7); ui.kalTag = ''; render(); },
   kalHeute: () => { ui.kalMonat = heute().slice(0, 7); ui.kalTag = ''; render(); },
   kalTag: (el) => { ui.kalTag = el.dataset.d === ui.kalTag ? '' : el.dataset.d; render(); },
+  // Anmeldeformular
+  formularTeilen: async () => {
+    const f = ui.formular?.datei;
+    if (!f) { toast('Das Formular wird noch geladen – bitte gleich noch einmal tippen.'); if (!ui.formular?.laedt) formularLaden(); return; }
+    const daten = { files: [f], title: 'Anmeldeformular Hand in Pfote' };
+    if (navigator.canShare && navigator.canShare(daten)) {
+      try { await navigator.share(daten); } catch (e) { if (e.name !== 'AbortError') toast('Teilen nicht möglich: ' + e.message, 'bad'); }
+      return;
+    }
+    // ohne Teilen-Funktion: Datei herunterladen
+    const url = URL.createObjectURL(f);
+    const a = document.createElement('a'); a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    toast('Formular heruntergeladen – jetzt z. B. per WhatsApp anhängen.');
+  },
+  formularGmx: async () => {
+    const d = ui.d.fo;
+    const an = (d.an || '').trim();
+    if (!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(an)) return toast('Bitte eine gültige E-Mail-Adresse eintragen.', 'bad');
+    if (!(await confirmDlg(`Anmeldeformular an ${an} senden?`, { ok: 'Senden' }))) return;
+    await senden('formularSenden', { an, kundeId: d.kundeId || '' }, `Anmeldeformular an ${an}`);
+    toast('Wird gesendet, sobald der PC den Auftrag ausführt', 'ok');
+    d.an = d.kundeId ? d.an : '';
+    render();
+  },
   // Kunden
   kundeNeu: () => kundeSheet(null),
   kundeBearbeiten: (el) => kundeSheet(kunde(el.dataset.id)),
@@ -1093,7 +1192,7 @@ const A = {
     if (!k.id && an.ausbildungId && !an.kursId) return toast('Bitte einen Kurs wählen.', 'bad');
     sheetZu();
     if (k.id) await senden('save', { kind: 'kunde', obj: k }, `Kunde ${kName(k)} geändert`);
-    else await senden('handyKunde', { kunde: k, ausbildungId: an.ausbildungId, kursId: an.ausbildungId ? an.kursId : '', rechnung: !!(an.ausbildungId && an.rechnung) }, `Neuer Kunde ${kName(k)}${an.ausbildungId ? ` (${aus(an.ausbildungId)?.kurz})` : ''}`);
+    else await senden('handyKunde', { kunde: k, ausbildungId: an.ausbildungId, kursId: an.ausbildungId ? an.kursId : '', rechnung: !!(an.ausbildungId && an.rechnung), ...(an.ausbildungId ? zahlArgs(an) : {}) }, `Neuer Kunde ${kName(k)}${an.ausbildungId ? ` (${aus(an.ausbildungId)?.kurz})` : ''}`);
     toast('Gespeichert – wird an den PC übertragen', 'ok');
   },
   dateienNeu: (el) => { delete ui.dateien[el.dataset.id]; render(); },
@@ -1183,7 +1282,16 @@ const A = {
     if (d.modus === 'neu') { const f = kundePruefen(d.kunde); if (f) return toast(f, 'bad'); }
     if (d.ausbildungId && !d.kursId) return toast('Bitte einen Kurs wählen.', 'bad');
     const name = d.modus === 'bestand' ? kName(kunde(d.kundeId)) : kName(d.kunde);
-    await senden('eingangUebernehmen', { id, kundeId: d.modus === 'bestand' ? d.kundeId : '', kunde: d.modus === 'bestand' ? leerKunde() : d.kunde, ausbildungId: d.ausbildungId, kursId: d.ausbildungId ? d.kursId : '', rechnung: !!(d.ausbildungId && d.rechnung) },
+    let kObj = d.kunde;
+    if (d.modus === 'bestand') {
+      // bestehender Kunde: vorhandene Angaben behalten, leere aus dem Dokument ergänzen, Einwilligungen aus dem neuen Formular übernehmen
+      kObj = ohneMarken(kunde(d.kundeId));
+      kObj.hund = kObj.hund || {};
+      for (const f of Object.keys(d.erkannt)) { const v = getPath(d.kunde, f); if (v && !getPath(kObj, f)) setPath(kObj, f, v); }
+      if (Object.keys(d.erkannt).some((f) => f.startsWith('einwilligungen.'))) kObj.einwilligungen = clone(d.kunde.einwilligungen);
+    }
+    await senden('eingangUebernehmen', { id, kundeId: d.modus === 'bestand' ? d.kundeId : '', kunde: kObj, ausbildungId: d.ausbildungId, kursId: d.ausbildungId ? d.kursId : '', rechnung: !!(d.ausbildungId && d.rechnung),
+      ...(d.ausbildungId ? { ...zahlArgs(d), wunschtermine: d.wunschtermine || '' } : {}) },
       `Vertrag übernehmen: ${name}`);
     toast('Wird am PC übernommen', 'ok');
     location.hash = '#/eingang';
@@ -1249,6 +1357,7 @@ function eingabe(e) {
     if (e.type === 'change' && el.dataset.r) {
       if (el.dataset.r === 'ausbildung') { const pfad = el.dataset.b.replace(/\.ausbildungId$/, ''); const d = getPath(root, pfad); if (d) d.kursId = d.ausbildungId ? vorschlagKurs(d.ausbildungId) : ''; }
       if (el.dataset.r === 'rzArt') { const p = (S.settings?.rezertPreise || []).find((x) => x.art === ui.d.rz.art); if (p) ui.d.rz.betrag = p.betrag; }
+      if (el.dataset.r === 'formularKunde') { const k = kunde(ui.d.fo.kundeId); ui.d.fo.an = k?.email || ''; }
       if (el.closest('#sheet-root')) sheetNeu(); else { el.blur(); render(); }
     } else if (e.type === 'change' && el.type === 'checkbox' && el.closest('#sheet-root')) sheetNeu();
   }
