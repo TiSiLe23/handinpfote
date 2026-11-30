@@ -1,0 +1,5 @@
+Hand in Pfote – Handy-App: verwendete fremde Bestandteile
+
+PDF.js (vendor/pdf.min.mjs, vendor/pdf.worker.min.mjs) – Mozilla, Apache License 2.0
+Schriften für PDF.js (vendor/standard_fonts) – Foxit (siehe LICENSE_FOXIT), Liberation Fonts (SIL Open Font License, siehe LICENSE_LIBERATION)
+IBM Plex Sans / IBM Plex Sans Condensed (fonts/) – IBM, SIL Open Font License 1.1
