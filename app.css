@@ -404,3 +404,6 @@ textarea { resize: vertical; min-height: 80px; line-height: 1.4; }
 .fo-vs canvas { display: block; width: 100%; height: auto; }
 .fo-vs .prev .hint { display: none; }
 .an-karte small + small { display: block; margin-top: 2px; }
+.os-z { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.os-z small { color: var(--leise); }
+.os-re { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }

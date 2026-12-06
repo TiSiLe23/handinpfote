@@ -39,7 +39,7 @@ const LABEL_MAP = new Map(LABELS);
 const FORMFELDER = new Map([
   ...[1, 2, 3, 4, 5, 6, 7].map((n) => [`modul${n}`, `wunsch:Modul ${n}`]), ['pruefung', 'wunsch:Prüfung'],
   ['ratebetrag', 'anm.ratenBetrag'], ['ratenbetrag', 'anm.ratenBetrag'], ['ratenmonate', 'anm.ratenAnzahl'], ['ratenanzahl', 'anm.ratenAnzahl'], ['ratenab', 'anm.ratenAb'],
-  ['einmalzahlungbetrag', '_'],
+  ['einmalzahlungbetrag', '_'], ['terminorientierungsseminar', 'os.termin'], ['orientierungsseminar', 'os.termin'],
 ]);
 
 const AUS = [
@@ -172,13 +172,15 @@ function ausFormular(res, felder) {
       continue;
     }
     const v = Array.isArray(f.value) ? f.value.join(', ') : String(f.value ?? '');
-    if (!v.trim()) continue;
     const ff = FORMFELDER.get(n);
+    if (ff === 'os.termin') res.formular = 'orientierung'; // Anmeldung zum Orientierungsseminar
+    if (!v.trim()) continue;
     if (ff || /^ortdatum/.test(n)) {
       if (ff?.startsWith('wunsch:')) res.wunsch.push(`${ff.slice(7)}: ${v.trim()}`);
       else if (ff === 'anm.ratenBetrag') { const b = betrag(v); if (b > 0) res.anmeldung.ratenBetrag = b; }
       else if (ff === 'anm.ratenAnzahl') { const z = parseInt(v.replace(/\D/g, ''), 10); if (z > 0 && z < 100) res.anmeldung.ratenAnzahl = z; }
       else if (ff === 'anm.ratenAb') { const d = datumIso(v); if (d) res.anmeldung.ratenAb = d; else res.hinweise.push(`Beginn der Ratenzahlung „${v.trim()}“ bitte prüfen.`); }
+      else if (ff === 'os.termin') { const d = datumIso(v); if (d) res.orientierung.termin = d; else res.hinweise.push(`Termin des Orientierungsseminars „${v.trim()}“ bitte prüfen.`); }
       continue;
     }
     let feld = fieldFor(name);
@@ -219,7 +221,7 @@ function ladePdf(pfad) {
 }
 
 export async function analysiere(item) {
-  const res = { felder: {}, quelle: {}, ausbildung: '', ausbildungQuelle: '', hinweise: [], textGefunden: false, scan: false, anmeldung: {}, wunsch: [] };
+  const res = { felder: {}, quelle: {}, ausbildung: '', ausbildungQuelle: '', hinweise: [], textGefunden: false, scan: false, anmeldung: {}, wunsch: [], formular: '', orientierung: {} };
   let alleTexte = `${item.betreff || ''}\n${item.text || ''}\n${(item.dateien || []).map((d) => d.name).join(' ')}`;
   const ausFormularIds = [];
   for (const d of item.dateien || []) {
@@ -260,6 +262,12 @@ export async function analysiere(item) {
     const hits = AUS.filter(([, re]) => re.test(alleTexte)).map(([id]) => id);
     if (hits.length === 1) { res.ausbildung = hits[0]; res.ausbildungQuelle = 'Text'; }
     else if (hits.length > 1) res.hinweise.push('Im Dokument werden mehrere Ausbildungen genannt – bitte die gewählte Ausbildung prüfen.');
+  }
+  // Anmeldung zum Orientierungsseminar (auch ausgedruckt und eingescannt mit lesbarem Text)
+  if (!res.formular && /termin\s+des\s+orien\S{0,3}erungsseminars/i.test(alleTexte.replace(/\s*Ɵ\s*/g, 'ti'))) res.formular = 'orientierung';
+  if (res.formular === 'orientierung') {
+    res.orientierung.ausbildung = res.ausbildung;
+    if (!res.orientierung.termin) res.hinweise.push('Anmeldung zum Orientierungsseminar – bitte den Termin eintragen.');
   }
   if (res.wunsch.length) res.anmeldung.wunschtermine = res.wunsch.join(' · ');
   if (res.anmeldung.ratenAnzahl || res.anmeldung.ratenBetrag || res.anmeldung.ratenAb) res.anmeldung.zahlung = res.anmeldung.zahlung || 'raten';

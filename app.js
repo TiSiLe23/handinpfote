@@ -7,8 +7,26 @@ import {
 } from './lib.js';
 import * as X from './dbx.js';
 
-const VERSION = '1.2.0';
-const FORMULAR_REL = 'Vorlagen/Anmeldeformular Hand in Pfote.pdf';
+const VERSION = '1.3.1';
+// Ausfüllbare Formulare (legt der PC im Ordner „Vorlagen“ ab)
+const FORMULARE = {
+  orientierung: { rel: 'Vorlagen/Anmeldung Orientierungsseminar Hand in Pfote.pdf', titel: 'Anmeldung zum Orientierungsseminar', kurz: 'Orientierungsseminar', ab: '1.5',
+    info: 'Vor der Ausbildung besuchen die Teams das Orientierungsseminar. Kommt die Anmeldung ausgefüllt zurück, liest der Posteingang Termin, Halter- und Hundedaten, die geplante Ausbildung und die Einwilligungen aus.' },
+  anmeldung: { rel: 'Vorlagen/Anmeldeformular Hand in Pfote.pdf', titel: 'Anmeldeformular (Ausbildungsvertrag)', kurz: 'Anmeldeformular', ab: '1.2',
+    info: 'Die Interessentin füllt die PDF am Computer oder Handy aus und schickt sie zurück. Der Posteingang liest dann alle Angaben aus – auch Zahlungsart, Wunschtermine und Einwilligungen.' },
+};
+// Orientierungsseminar – Voraussetzung für die Ausbildung
+const OS_STATUS = [['', '– keins –'], ['angemeldet', 'angemeldet'], ['teilgenommen', 'teilgenommen'], ['abgesagt', 'abgesagt']];
+const osVon = (k) => k?.orientierung || {};
+const osOk = (k) => osVon(k).status === 'teilgenommen';
+const osReVon = (kid) => (kid ? (S.rechnungen || []).find((r) => r.kundeId === kid && r.art === 'orientierung' && r.status !== 'storniert') : null);
+function osChip(k) {
+  const o = osVon(k);
+  if (o.status === 'teilgenommen') return `<span class="chip ok">teilgenommen${o.termin ? ` · ${dd(o.termin)}` : ''}</span>`;
+  if (o.status === 'abgesagt') return '<span class="chip grau">abgesagt</span>';
+  if (o.status === 'angemeldet') return `<span class="chip ${o.termin && o.termin < heute() ? 'warn' : 'lila'}">angemeldet${o.termin ? ` · ${dd(o.termin)}` : ''}</span>`;
+  return '';
+}
 const AUS_FARBE = { besuch: '#46e0d0', schul: '#a98bff', therapie: '#ff9bd2' };
 const STATUS_AN = { angemeldet: 'angemeldet', bestanden: 'bestanden', teilweise_zert: 'teilweise bestanden mit Zertifikat', teilweise: 'teilweise bestanden ohne Zertifikat', nicht_bestanden: 'nicht bestanden', abgemeldet: 'abgemeldet' };
 const istTeilweise = (st) => st === 'teilweise_zert' || st === 'teilweise';
@@ -256,7 +274,7 @@ const NAV = [['start', 'Übersicht', 'home'], ['kalender', 'Kalender', 'cal'], [
 const GRUPPE = { kunde: 'kunden', foto: 'eingang', pe: 'eingang' };
 const TITEL = { start: 'Übersicht', kalender: 'Kalender', kunden: 'Kunden', kunde: 'Kunde', eingang: 'Posteingang', pe: 'Vertrag', foto: 'Vertrag fotografieren', mehr: 'Mehr',
   rechnungen: 'Rechnungen', rechnung: 'Rechnung', rezert: 'Rezertifizierung', kurse: 'Kurse', kurs: 'Kurs', ausbildungen: 'Ausbildungen', versand: 'E-Mail-Versand',
-  auftraege: 'Änderungen', verbindung: 'Verbindung', datei: 'Datei', einrichten: 'Einrichten', formular: 'Anmeldeformular', pruefung: 'Prüfung' };
+  auftraege: 'Änderungen', verbindung: 'Verbindung', datei: 'Datei', einrichten: 'Einrichten', formular: 'Formulare', pruefung: 'Prüfung' };
 const ZURUECK = { kunde: '#/kunden', pe: '#/eingang', foto: '#/eingang', rechnungen: '#/mehr', rechnung: '#/rechnungen', rezert: '#/mehr', kurse: '#/mehr', kurs: '#/kurse',
   ausbildungen: '#/mehr', versand: '#/mehr', auftraege: '#/mehr', verbindung: '#/mehr', formular: '#/mehr', pruefung: '#/mehr' };
 
@@ -463,7 +481,7 @@ function pKunden() {
   });
   return `<div class="suche">${ic('search', 18)}<input type="search" placeholder="Name, Hund, Ort, Nr. …" value="${esc(ui.kSuche)}" data-live="kSuche" enterkeyhint="search"></div>
     ${seg('kFilter', ui.kFilter, [['alle', 'Alle'], ['ausbildung', 'In Ausbildung'], ['zert', 'Zertifiziert'], ['rezert', 'Rezert.']])}
-    <div class="zaehler-z"><p class="zaehler">${liste.length} von ${S.kunden.length} Kunden</p><a class="link" href="#/formular">${ic('send', 16)} Anmeldeformular</a></div>
+    <div class="zaehler-z"><p class="zaehler">${liste.length} von ${S.kunden.length} Kunden</p><a class="link" href="#/formular">${ic('send', 16)} Formulare</a></div>
     <div class="liste karte flach" id="kliste">${zeilen.join('') || '<p class="leer">Keine Kunden gefunden.</p>'}</div>
     ${fabAct('kundeNeu', 'plus', 'Neuer Kunde')}`;
 }
@@ -505,6 +523,10 @@ function pKunde(id) {
       ${k.email ? `<a class="akt" href="mailto:${esc(k.email)}">${ic('mail')}<span>E-Mail</span></a>` : `<span class="akt aus">${ic('mail')}<span>E-Mail</span></span>`}
       ${k.id.startsWith('p:') ? '' : `<button class="akt" data-act="kundeBearbeiten" data-id="${k.id}">${ic('edit')}<span>Bearbeiten</span></button>`}
     </div>
+    ${k.id.startsWith('p:') ? '' : osVon(k).status || !ans.length ? `<section class="karte"><div class="karte-h"><h2>Orientierungsseminar</h2>${!osVon(k).status ? `<a class="link" href="#/formular/${k.id}">${ic('send', 16)} Anmeldung senden</a>` : ''}</div>
+      ${osVon(k).status ? `<div class="os-z">${osChip(k)}${osVon(k).ausbildungId ? `<small>geplant: ${esc(aus(osVon(k).ausbildungId)?.name || '')}</small>` : ''}</div>${osVon(k).status === 'angemeldet' ? btn('osTeilgenommen', 'Teilnahme bestätigen', { icon: 'check', cls: 'block', data: `data-id="${k.id}"` }) : ''}
+        ${(() => { const r = osReVon(k.id); return r ? `<a class="os-re" href="#/rechnung/${r.id}">${ic('receipt', 16)} ${esc(r.nr || 'Rechnung vorgemerkt')} · ${eur(r.summe)} ${reChip(r)}</a>` : osVon(k).status !== 'abgesagt' ? btn('osRechnung', `Rechnung ${eur(S.settings?.orientierungPreis || 99)} senden`, { icon: 'receipt', cls: 'block', data: `data-id="${k.id}"` }) : ''; })()}`
+        : '<p class="leer">Noch nicht angemeldet – Voraussetzung für die Ausbildung.</p>'}</section>` : ''}
     <section class="karte"><div class="karte-h"><h2>Anmeldungen</h2>${k.id.startsWith('p:') ? '' : `<span class="links-r"><a class="link" href="#/formular/${k.id}">${ic('send', 16)} Formular</a><button class="link" data-act="anNeu" data-id="${k.id}">${ic('plus', 16)} Anmeldung</button></span>`}</div>
       ${anKarten || '<p class="leer">Noch keine Anmeldung.</p>'}</section>
     <section class="karte"><h2>Kontakt</h2>${kv([
@@ -576,10 +598,11 @@ function kundeSheet(k0) {
   ui.d.k = neu ? leerKunde() : ohneMarken(k0);
   ui.d.k.hund = ui.d.k.hund || {};
   ui.d.k.einwilligungen = ui.d.k.einwilligungen || {};
+  ui.d.k.orientierung = ui.d.k.orientierung || {};
   ui.d.kan = { ausbildungId: '', kursId: '', rechnung: true, zahlung: '' };
   oeffneSheet(() => ({
     title: neu ? 'Neuer Kunde' : 'Kunde bearbeiten',
-    body: `${kundenFelder(ui.d, 'k')}<h3>Weiteres</h3><div class="form">${fld('Abweichende Rechnungsanschrift (optional)', area(ui.d, 'k.rechnungsadresse', { rows: 3 }))}${fld('Notizen', area(ui.d, 'k.notizen', { rows: 3 }))}</div>
+    body: `${kundenFelder(ui.d, 'k')}<h3>Orientierungsseminar</h3><div class="form">${fld('Termin', inp(ui.d, 'k.orientierung.termin', { type: 'date' }), 'halb')}${fld('Status', sel(ui.d, 'k.orientierung.status', OS_STATUS), 'halb')}${fld('Geplante Ausbildung', sel(ui.d, 'k.orientierung.ausbildungId', [['', '– offen –'], ...S.ausbildungen.map((a) => [a.id, a.name])]))}</div><h3>Weiteres</h3><div class="form">${fld('Abweichende Rechnungsanschrift (optional)', area(ui.d, 'k.rechnungsadresse', { rows: 3 }))}${fld('Notizen', area(ui.d, 'k.notizen', { rows: 3 }))}</div>
       ${sw(ui.d, 'k.keineErinnerung', 'Keine Erinnerungs-E-Mails', 'z. B. Rezertifizierung abbestellt')}
       ${neu ? `<h3>Anmeldung</h3>${ausbildungKursFelder(ui.d, 'kan')}` : ''}`,
     foot: `<button class="btn" data-act="sheetZu">Abbrechen</button><button class="btn primary" data-act="kundeSpeichern">${ic('check', 18)}Speichern</button>`,
@@ -639,7 +662,11 @@ function peEntwurf(e) {
     const am = an.anmeldung || {};
     if (am.zahlung && !d.zahlung) { Object.assign(d, { zahlung: am.zahlung, ratenAnzahl: am.ratenAnzahl || 0, ratenBetrag: am.ratenBetrag || 0, ratenAb: am.ratenAb || '' }); d.zahlErkannt = true; }
     if (am.wunschtermine && !d.wunschtermine) d.wunschtermine = am.wunschtermine;
-    if (an.ausbildung && !d.ausbildungId) { d.ausbildungId = an.ausbildung; d.erkanntAus = true; }
+    if (an.formular === 'orientierung') {
+      d.art = 'orientierung';
+      d.os = { termin: an.orientierung?.termin || '', ausbildungId: an.orientierung?.ausbildung || '', status: 'angemeldet', eingang: (e.empfangen || '').slice(0, 10) || heute(), erkannt: !!an.orientierung?.termin };
+      d.osRechnung = true;
+    } else if (an.ausbildung && !d.ausbildungId) { d.ausbildungId = an.ausbildung; d.erkanntAus = true; }
     if (an.kurs && !d.kursId) d.kursId = S.kurse.find((k) => k.name === an.kurs)?.id || '';
     const tr = findeKunde(d.kunde);
     if (tr) { d.modus = 'bestand'; d.kundeId = tr.id; d.treffer = tr.id; }
@@ -672,7 +699,10 @@ function pEingangDetail(id) {
       ${(an?.hinweise || []).map((h) => `<p class="hint gelb">${ic('alert', 15)} ${esc(h)}</p>`).join('')}
       ${seg('peModus', d.modus, [['neu', 'Neuer Kunde'], ['bestand', 'Bestehender Kunde']])}
       ${d.modus === 'bestand' ? fld('Kunde', sel(ui.pe, `${e.id}.kundeId`, [['', '– bitte wählen –'], ...[...S.kunden].filter((k) => !k._p).sort((a, b) => kNameSort(a).localeCompare(kNameSort(b))).map((k) => [k.id, `${kName(k)}${k.hund?.name ? ' · ' + k.hund.name : ''} (${k.nr})`])])) + (d.treffer === d.kundeId && d.kundeId ? '<p class="hint ok">Passt zu einem vorhandenen Kunden.</p>' : '') : kundenFelder(ui.pe, `${e.id}.kunde`, d.erkannt)}
-      <h3>Anmeldung${d.erkanntAus ? ' <i class="erk">●</i>' : ''}</h3>${ausbildungKursFelder(ui.pe, e.id)}
+      <div class="seg" role="tablist">${[['vertrag', 'Ausbildungsvertrag'], ['orientierung', 'Orientierungsseminar']].map(([kk, l]) => `<button data-act="peArt" data-id="${e.id}" data-k="${kk}" aria-selected="${(d.art || 'vertrag') === kk}">${l}</button>`).join('')}</div>
+      ${d.art === 'orientierung' ? `<h3>Orientierungsseminar${d.os?.erkannt ? ' <i class="erk">●</i>' : ''}</h3><div class="form">${fld('Termin des Seminars', inp(ui.pe, `${e.id}.os.termin`, { type: 'date' }))}${fld('Geplante Ausbildung', sel(ui.pe, `${e.id}.os.ausbildungId`, [['', '– offen –'], ...S.ausbildungen.map((a) => [a.id, a.name])]))}</div>
+        ${osReVon(d.modus === 'bestand' ? d.kundeId : '') ? `<p class="hint">Rechnung zum Orientierungsseminar gibt es schon.</p>` : sw(ui.pe, `${e.id}.osRechnung`, `Rechnung über ${eur(S.settings?.orientierungPreis || 99)} senden`, 'sofort per E-Mail – direkt bei der Anmeldung fällig')}`
+        : `<h3>Anmeldung${d.erkanntAus ? ' <i class="erk">●</i>' : ''}</h3>${ausbildungKursFelder(ui.pe, e.id)}`}
       <div class="knoepfe">${btn('peIgnorieren', 'Ignorieren', { data: `data-id="${e.id}"` })}${btn('peUebernehmen', 'Kunde übernehmen', { icon: 'check', cls: 'primary', data: `data-id="${e.id}"` })}</div>
       <p class="hint">Beim Übernehmen legt der PC den Kundenordner an und legt die Dateien in den Ordner „Vertrag“.</p></section>`;
   }
@@ -791,7 +821,7 @@ function pMehr() {
       ${(() => { const l = pruefungListen(); const n = l.wdh.filter((x) => x.bis && x.bis <= addDays(heute(), 60)).length + l.offen.length; return p('#/pruefung', 'check', 'Prüfung', `${l.wdh.length} Wiederholer · ${l.lfd.length} in laufenden Kursen · ${l.offen.length} offen`, n ? `<em class="zahl">${n}</em>` : ''); })()}
       ${p('#/kurse', 'cap', 'Kurse', 'Termine, Teilnehmer, Prüfungsergebnisse')}
       ${p('#/ausbildungen', 'layers', 'Ausbildungen & Preise', `${S.ausbildungen.length} Ausbildungen`)}
-      ${p('#/formular', 'file', 'Anmeldeformular', 'ausfüllbares PDF teilen oder per E-Mail senden')}
+      ${p('#/formular', 'file', 'Formulare', 'Orientierungsseminar und Anmeldeformular teilen oder senden')}
       ${p('#/versand', 'send', 'E-Mail-Versand', fj ? `${fj} zur Freigabe oder mit Fehler` : 'Versandplan und gesendete E-Mails', fj ? `<em class="zahl">${fj}</em>` : '')}
     </div>
     <div class="liste karte flach">
@@ -827,41 +857,47 @@ function pPruefung() {
       <div class="liste">${offen.map((x) => zl(x, `${esc(aus(x.a.ausbildungId)?.kurz || '')} · ${esc(x.ku.name)}`, `<button class="btn sm" data-act="ergebnis" data-id="${x.a.id}">Ergebnis</button>`)).join('') || '<p class="leer">Alle Teams haben ein Ergebnis.</p>'}</div></section>`;
 }
 
-// ================= Anmeldeformular =================
+// ================= Formulare =================
 function pFormular(kundeId) {
   const k = kundeId ? kunde(kundeId) : null;
-  if (!ui.d.fo || ui.d.fo.fuer !== kundeId) ui.d.fo = { fuer: kundeId, kundeId: k?.id || '', an: k?.email || '' };
-  const f = ui.formular || {};
-  if (!f.laedt && !f.datei && !f.fehler) after.push(formularLaden);
+  if (!ui.d.fo || ui.d.fo.fuer !== kundeId) ui.d.fo = { fuer: kundeId, kundeId: k?.id || '', an: k?.email || '', typ: k && (osOk(k) || anOf(k.id).length) ? 'anmeldung' : 'orientierung' };
+  const typ = ui.d.fo.typ, F = FORMULARE[typ];
+  ui.formulare = ui.formulare || {};
+  const f = ui.formulare[typ] || {};
+  if (!f.laedt && !f.datei && !f.fehler) after.push(() => formularLaden(typ));
   after.push(formularVorschau);
   const kOpts = [['', '– Interessent/in (noch kein Kunde) –'], ...[...S.kunden].filter((x) => !x._p).sort((a, b) => kNameSort(a).localeCompare(kNameSort(b))).map((x) => [x.id, `${kName(x)} (${x.nr})`])];
   const fehlt = f.fehler === 'not_found';
-  return `${fehlt ? `<div class="note bad">${ic('alert')}<p>Das Formular liegt noch nicht in der Dropbox. Bitte am PC das Programm „Hand in Pfote“ ab Version 1.2 einmal starten – es legt das Formular im Ordner „Vorlagen“ ab.</p></div>` : f.fehler ? `<div class="note bad">${ic('alert')}<p>${esc(f.fehler)}</p></div>` : ''}
-    <section class="karte"><h2>Ausfüllbares Anmeldeformular</h2>
-      <p class="hint">Die Interessentin füllt die PDF am Computer oder Handy aus und schickt sie zurück. Der Posteingang liest dann alle Angaben aus – auch Zahlungsart, Wunschtermine und Einwilligungen.</p>
-      <div id="fo-vs" class="fo-vs">${f.datei ? '' : fehlt ? '' : '<div class="laden"><div class="spinner"></div></div>'}</div>
+  const hinweisOs = typ === 'anmeldung' && k && !osOk(k) && !anOf(k.id).length ? `<div class="note">${ic('info')}<p>${esc(kName(k))} hat laut Unterlagen noch kein Orientierungsseminar besucht – es ist Voraussetzung für die Ausbildung.</p></div>` : '';
+  return `${seg('foTyp', typ, [['orientierung', 'Orientierungsseminar'], ['anmeldung', 'Anmeldeformular']])}
+    ${fehlt ? `<div class="note bad">${ic('alert')}<p>Das Formular liegt noch nicht in der Dropbox. Bitte am PC das Programm „Hand in Pfote“ ab Version ${F.ab} einmal starten – es legt das Formular im Ordner „Vorlagen“ ab.</p></div>` : f.fehler ? `<div class="note bad">${ic('alert')}<p>${esc(f.fehler)}</p></div>` : ''}${hinweisOs}
+    <section class="karte"><h2>${esc(F.titel)}</h2>
+      <p class="hint">${esc(F.info)}</p>
+      <div id="fo-vs" class="fo-vs" data-typ="${typ}">${f.datei ? '' : fehlt ? '' : '<div class="laden"><div class="spinner"></div></div>'}</div>
       <div class="knoepfe senkrecht">${btn('formularTeilen', 'Teilen – WhatsApp, E-Mail …', { icon: 'send', cls: 'primary block', dis: fehlt })}
-        <a class="btn block ${fehlt ? 'aus' : ''}" href="#/datei/${encodeURIComponent(FORMULAR_REL)}">${ic('file', 18)}<span>Ansehen</span></a></div></section>
+        <a class="btn block ${fehlt ? 'aus' : ''}" href="#/datei/${encodeURIComponent(F.rel)}">${ic('file', 18)}<span>Ansehen</span></a></div></section>
     <section class="karte"><h2>Per E-Mail über GMX senden</h2>
       <p class="hint">Der PC sendet die E-Mail mit der Vorlage aus „Einstellungen › Vorlagen“ – mit Absender ${esc(S.settings?.mail?.adresse || 'GMX')}.</p>
       <div class="form">${fld('Für Kunde (optional)', sel(ui.d, 'fo.kundeId', kOpts, { attrs: 'data-r="formularKunde"' }))}${fld('An (E-Mail)', inp(ui.d, 'fo.an', { type: 'email', ph: 'name@beispiel.de' }))}</div>
       ${btn('formularGmx', 'Über GMX senden', { icon: 'mail', cls: 'block' })}</section>`;
 }
-async function formularLaden() {
-  ui.formular = { laedt: true };
+async function formularLaden(typ) {
+  const F = FORMULARE[typ];
+  ui.formulare[typ] = { laedt: true };
   try {
-    const blob = await X.herunterladen(X.voll(FORMULAR_REL));
-    ui.formular = { datei: new File([blob], 'Anmeldeformular Hand in Pfote.pdf', { type: 'application/pdf' }) };
-  } catch (e) { ui.formular = { fehler: e.tag === 'not_found' ? 'not_found' : e.message }; }
+    const blob = await X.herunterladen(X.voll(F.rel));
+    ui.formulare[typ] = { datei: new File([blob], F.rel.split('/').pop(), { type: 'application/pdf' }) };
+  } catch (e) { ui.formulare[typ] = { fehler: e.tag === 'not_found' ? 'not_found' : e.message }; }
   if (route().p === 'formular') render();
 }
 async function formularVorschau() {
   const box = $('#fo-vs');
-  if (!box || !ui.formular?.datei || box.dataset.ok) return;
+  const typ = box?.dataset.typ;
+  if (!box || !ui.formulare?.[typ]?.datei || box.dataset.ok) return;
   box.dataset.ok = '1';
   try {
-    const node = await (await erkennung()).vorschau({ name: 'Anmeldeformular.pdf', pfad: FORMULAR_REL, typ: '.pdf' }, Math.min(520, box.clientWidth || 320), 1);
-    const z = $('#fo-vs'); if (z) { z.innerHTML = ''; z.appendChild(node); }
+    const node = await (await erkennung()).vorschau({ name: 'Formular.pdf', pfad: FORMULARE[typ].rel, typ: '.pdf' }, Math.min(520, box.clientWidth || 320), 1);
+    const z = $('#fo-vs'); if (z && z.dataset.typ === typ) { z.innerHTML = ''; z.appendChild(node); }
   } catch { box.innerHTML = ''; }
 }
 
@@ -1134,7 +1170,9 @@ function anmeldungSheet(an0, kundeId) {
   const kopf = () => {
     const d = ui.d.an;
     const a = aus(d.ausbildungId), k = kurs(d.kursId);
-    return `${an0 ? `<div class="form">${fld('Ausbildung', sel(ui.d, 'an.ausbildungId', S.ausbildungen.map((x) => [x.id, x.name]), { attrs: 'data-r="1"' }))}
+    const kk0 = kunde(d.kundeId);
+    const osHinweis = !an0 && kk0 && !osOk(kk0) ? `<div class="note">${ic('info')}<p>Laut Unterlagen ${osVon(kk0).status === 'angemeldet' ? 'ist das Orientierungsseminar noch nicht abgeschlossen' : 'noch kein Orientierungsseminar besucht'} – es ist Voraussetzung für die Ausbildung.</p></div>` : '';
+    return `${osHinweis}${an0 ? `<div class="form">${fld('Ausbildung', sel(ui.d, 'an.ausbildungId', S.ausbildungen.map((x) => [x.id, x.name]), { attrs: 'data-r="1"' }))}
       ${fld('Kurs', sel(ui.d, 'an.kursId', [...S.kurse].sort((x, y) => (zeitraum(x).von || '9').localeCompare(zeitraum(y).von || '9')).map((x) => [x.id, `${x.name} · ab ${dd(zeitraum(x).von)}`])))}</div>`
       : ausbildungKursFelder(ui.d, 'an')}
       <div class="form">${an0 ? fld('Status', sel(ui.d, 'an.status', Object.entries(STATUS_AN), { attrs: 'data-r="1"' }), 'halb') : ''}${mitDatum(d.status) ? fld(d.status === 'bestanden' ? 'Bestanden am' : 'Prüfung am', inp(ui.d, 'an.bestanden', { type: 'date' }), 'halb') : ''}
@@ -1198,10 +1236,12 @@ const A = {
   kalHeute: () => { ui.kalMonat = heute().slice(0, 7); ui.kalTag = ''; render(); },
   kalTag: (el) => { ui.kalTag = el.dataset.d === ui.kalTag ? '' : el.dataset.d; render(); },
   // Anmeldeformular
+  foTyp: (el) => { ui.d.fo.typ = el.dataset.k; render(); },
   formularTeilen: async () => {
-    const f = ui.formular?.datei;
-    if (!f) { toast('Das Formular wird noch geladen – bitte gleich noch einmal tippen.'); if (!ui.formular?.laedt) formularLaden(); return; }
-    const daten = { files: [f], title: 'Anmeldeformular Hand in Pfote' };
+    const typ = ui.d.fo?.typ || 'anmeldung';
+    const f = ui.formulare?.[typ]?.datei;
+    if (!f) { toast('Das Formular wird noch geladen – bitte gleich noch einmal tippen.'); if (!ui.formulare?.[typ]?.laedt) formularLaden(typ); return; }
+    const daten = { files: [f], title: FORMULARE[typ].titel };
     if (navigator.canShare && navigator.canShare(daten)) {
       try { await navigator.share(daten); } catch (e) { if (e.name !== 'AbortError') toast('Teilen nicht möglich: ' + e.message, 'bad'); }
       return;
@@ -1216,8 +1256,9 @@ const A = {
     const d = ui.d.fo;
     const an = (d.an || '').trim();
     if (!/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(an)) return toast('Bitte eine gültige E-Mail-Adresse eintragen.', 'bad');
-    if (!(await confirmDlg(`Anmeldeformular an ${an} senden?`, { ok: 'Senden' }))) return;
-    await senden('formularSenden', { an, kundeId: d.kundeId || '' }, `Anmeldeformular an ${an}`);
+    const F = FORMULARE[d.typ || 'anmeldung'];
+    if (!(await confirmDlg(`${F.titel} an ${an} senden?`, { ok: 'Senden' }))) return;
+    await senden('formularSenden', { an, kundeId: d.kundeId || '', typ: d.typ || 'anmeldung' }, `${F.kurz} an ${an}`);
     toast('Wird gesendet, sobald der PC den Auftrag ausführt', 'ok');
     d.an = d.kundeId ? d.an : '';
     render();
@@ -1236,6 +1277,18 @@ const A = {
     toast('Gespeichert – wird an den PC übertragen', 'ok');
   },
   dateienNeu: (el) => { delete ui.dateien[el.dataset.id]; render(); },
+  osRechnung: async (el) => {
+    const k = kunde(el.dataset.id);
+    if (!(await confirmDlg(`Rechnung über ${eur(S.settings?.orientierungPreis || 99)} für das Orientierungsseminar an ${k.email || '(keine E-Mail)'} senden?`, { ok: 'Senden' }))) return;
+    await senden('rechnungOrientierung', { kundeId: k.id }, `Rechnung Orientierungsseminar: ${kName(k)}`);
+    toast('Wird am PC erstellt und gesendet', 'ok');
+  },
+  osTeilgenommen: async (el) => {
+    const k = ohneMarken(kunde(el.dataset.id));
+    k.orientierung = { ...(k.orientierung || {}), status: 'teilgenommen' };
+    await senden('save', { kind: 'kunde', obj: k }, `Orientierungsseminar: ${kName(k)} hat teilgenommen`);
+    toast('Teilnahme eingetragen', 'ok');
+  },
   anNeu: (el) => anmeldungSheet(null, el.dataset.id),
   anBearbeiten: (el) => anmeldungSheet(byId(S.anmeldungen, el.dataset.id)),
   anSpeichern: async () => {
@@ -1315,6 +1368,12 @@ const A = {
   },
   // Posteingang
   peModus: (el) => { const id = route().id; ui.pe[id].modus = el.dataset.k; render(); },
+  peArt: (el) => {
+    const d = ui.pe[el.dataset.id];
+    d.art = el.dataset.k;
+    if (d.art === 'orientierung') { d.ausbildungId = ''; d.kursId = ''; d.os = d.os || { termin: '', ausbildungId: '', status: 'angemeldet', eingang: heute() }; }
+    render();
+  },
   peIgnorieren: async (el) => { if (!(await confirmDlg('Diesen Eintrag ignorieren? Er verschwindet aus „Neu“.', { ok: 'Ignorieren' }))) return; await senden('eingangIgnorieren', { id: el.dataset.id }, 'Posteingang: Eintrag ignorieren'); location.hash = '#/eingang'; },
   peZurueck: async (el) => { await senden('eingangIgnorieren', { id: el.dataset.id, zurueck: true }, 'Posteingang: wieder öffnen'); },
   peUebernehmen: async (el) => {
@@ -1330,6 +1389,16 @@ const A = {
       kObj.hund = kObj.hund || {};
       for (const f of Object.keys(d.erkannt)) { const v = getPath(d.kunde, f); if (v && !getPath(kObj, f)) setPath(kObj, f, v); }
       if (Object.keys(d.erkannt).some((f) => f.startsWith('einwilligungen.'))) kObj.einwilligungen = clone(d.kunde.einwilligungen);
+    }
+    if (d.art === 'orientierung') {
+      const alt = d.modus === 'bestand' ? osVon(kunde(d.kundeId)) : {};
+      kObj = { ...kObj, orientierung: { ...d.os, status: alt.status === 'teilgenommen' ? 'teilgenommen' : 'angemeldet' } };
+      delete kObj.orientierung.erkannt;
+      const mitRe = d.osRechnung !== false && !osReVon(d.modus === 'bestand' ? d.kundeId : '');
+      await senden('eingangUebernehmen', { id, kundeId: d.modus === 'bestand' ? d.kundeId : '', kunde: kObj, ausbildungId: '', kursId: '', rechnung: mitRe, formular: 'orientierung' }, `Orientierungsseminar übernehmen: ${name}${mitRe ? ' (mit Rechnung)' : ''}`);
+      toast('Wird am PC übernommen', 'ok');
+      location.hash = '#/eingang';
+      return;
     }
     await senden('eingangUebernehmen', { id, kundeId: d.modus === 'bestand' ? d.kundeId : '', kunde: kObj, ausbildungId: d.ausbildungId, kursId: d.ausbildungId ? d.kursId : '', rechnung: !!(d.ausbildungId && d.rechnung),
       ...(d.ausbildungId ? { ...zahlArgs(d), wunschtermine: d.wunschtermine || '' } : {}) },
