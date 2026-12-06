@@ -7,10 +7,18 @@ import {
 } from './lib.js';
 import * as X from './dbx.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const FORMULAR_REL = 'Vorlagen/Anmeldeformular Hand in Pfote.pdf';
 const AUS_FARBE = { besuch: '#46e0d0', schul: '#a98bff', therapie: '#ff9bd2' };
-const STATUS_AN = { angemeldet: 'angemeldet', bestanden: 'bestanden', nicht_bestanden: 'nicht bestanden', abgemeldet: 'abgemeldet' };
+const STATUS_AN = { angemeldet: 'angemeldet', bestanden: 'bestanden', teilweise_zert: 'teilweise bestanden mit Zertifikat', teilweise: 'teilweise bestanden ohne Zertifikat', nicht_bestanden: 'nicht bestanden', abgemeldet: 'abgemeldet' };
+const istTeilweise = (st) => st === 'teilweise_zert' || st === 'teilweise';
+const mitDatum = (st) => st === 'bestanden' || istTeilweise(st);
+const wdhBis = (an) => (istTeilweise(an.status) && an.bestanden ? addMonths(an.bestanden, 12) : '');
+function dauerText(monate) {
+  const m = monate || 24;
+  if (m % 12) return `${m} Monate`;
+  return { 1: 'ein Jahr', 2: 'zwei Jahre', 3: 'drei Jahre' }[m / 12] || `${m / 12} Jahre`;
+}
 const TERMINARTEN = ['Orientierungsseminar', 'Teameinschätzung', 'Videotag (Rezertifizierung)', 'Einzeltraining', 'Veranstaltung', 'Sonstiges'];
 
 let S = null; // Ansicht: Daten vom PC + eigene Änderungen, die noch unterwegs sind
@@ -99,7 +107,7 @@ function rezertFaellig(an) {
   const a = aus(an.ausbildungId);
   let basis = an.bestanden;
   for (const r of S.rezerts || []) if (r.anmeldungId === an.id && r.datum > basis) basis = r.datum;
-  return addMonths(basis, a?.rezertMonate > 0 ? a.rezertMonate : 12);
+  return addMonths(basis, a?.rezertMonate > 0 ? a.rezertMonate : 24);
 }
 const rezertDue = (anId) => S.rezertFaellig?.[anId] || '';
 const letzteRezert = (anId) => (S.rezerts || []).filter((r) => r.anmeldungId === anId).sort((a, b) => b.datum.localeCompare(a.datum))[0];
@@ -112,6 +120,7 @@ function anStatusChip(an) {
   if (an.status === 'bestanden') return `<span class="chip ok">zertifiziert</span>`;
   if (an.status === 'nicht_bestanden') return `<span class="chip bad">nicht bestanden</span>`;
   if (an.status === 'abgemeldet') return `<span class="chip grau">abgemeldet</span>`;
+  if (istTeilweise(an.status)) return `<span class="chip ${wdhBis(an) && wdhBis(an) < heute() ? 'bad' : 'warn'}">teilweise · ${an.status === 'teilweise_zert' ? 'mit' : 'ohne'} Zertifikat</span>`;
   const st = k ? kursStatus(k) : '';
   if (st === 'läuft') return `<span class="chip lila"><i></i>in Ausbildung</span>`;
   if (st === 'abgeschlossen') return `<span class="chip warn">Ergebnis offen</span>`;
@@ -198,7 +207,7 @@ function anwenden(s, a, wo) {
       break;
     }
     case 'handyPruefung':
-      for (const id of g.anmeldungIds || []) { const o = byId(s.anmeldungen, id); if (o) Object.assign(o, { status: g.status, bestanden: g.status === 'bestanden' ? g.datum : '' }, P); }
+      for (const id of g.anmeldungIds || []) { const o = byId(s.anmeldungen, id); if (o) Object.assign(o, { status: g.status, bestanden: mitDatum(g.status) ? g.datum : '' }, istTeilweise(g.status) && g.wdhNotiz ? { wdhNotiz: g.wdhNotiz } : {}, P); }
       break;
     case 'handyVertrag': {
       s.eingang.push({ id: 'p:' + a.id, quelle: 'handy', status: g.uebernehmen ? 'uebernommen' : 'neu', empfangen: a.zeit, betreff: g.betreff || 'Vertrag vom Handy', dateien: g.dateien || [], ...P });
@@ -247,9 +256,9 @@ const NAV = [['start', 'Übersicht', 'home'], ['kalender', 'Kalender', 'cal'], [
 const GRUPPE = { kunde: 'kunden', foto: 'eingang', pe: 'eingang' };
 const TITEL = { start: 'Übersicht', kalender: 'Kalender', kunden: 'Kunden', kunde: 'Kunde', eingang: 'Posteingang', pe: 'Vertrag', foto: 'Vertrag fotografieren', mehr: 'Mehr',
   rechnungen: 'Rechnungen', rechnung: 'Rechnung', rezert: 'Rezertifizierung', kurse: 'Kurse', kurs: 'Kurs', ausbildungen: 'Ausbildungen', versand: 'E-Mail-Versand',
-  auftraege: 'Änderungen', verbindung: 'Verbindung', datei: 'Datei', einrichten: 'Einrichten', formular: 'Anmeldeformular' };
+  auftraege: 'Änderungen', verbindung: 'Verbindung', datei: 'Datei', einrichten: 'Einrichten', formular: 'Anmeldeformular', pruefung: 'Prüfung' };
 const ZURUECK = { kunde: '#/kunden', pe: '#/eingang', foto: '#/eingang', rechnungen: '#/mehr', rechnung: '#/rechnungen', rezert: '#/mehr', kurse: '#/mehr', kurs: '#/kurse',
-  ausbildungen: '#/mehr', versand: '#/mehr', auftraege: '#/mehr', verbindung: '#/mehr', formular: '#/mehr' };
+  ausbildungen: '#/mehr', versand: '#/mehr', auftraege: '#/mehr', verbindung: '#/mehr', formular: '#/mehr', pruefung: '#/mehr' };
 
 function route() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -329,6 +338,7 @@ function seite(r) {
     case 'verbindung': return pVerbindung();
     case 'datei': return pDatei(r.id);
     case 'formular': return pFormular(r.id);
+    case 'pruefung': return pPruefung();
   }
   return `<div class="leer">Seite nicht gefunden. <a href="#/">Zur Übersicht</a></div>`;
 }
@@ -480,7 +490,7 @@ function pKunde(id) {
     return `<div class="an-karte" style="--c:${AUS_FARBE[an.ausbildungId] || '#8b6cf0'}"><div class="an-k"><b>${esc(a?.name || '?')}</b>${an._p ? wartet(an) : anStatusChip(an)}</div>
       <small>${esc(kk?.name || '?')}${z.von ? ` · ${range(z.von, z.bis)}` : ''}${kk?.ort ? ` · ${esc(kk.ort)}` : ''}</small>
       ${zahlText(an) ? `<small>${esc(zahlText(an))}</small>` : ''}${an.wunschtermine ? `<small>Wunsch: ${esc(an.wunschtermine)}</small>` : ''}
-      <div class="an-info">${an.bestanden ? `<span>bestanden am ${dd(an.bestanden)}</span>` : ''}${due ? `<span class="${due < heute() ? 'rot' : due <= addDays(heute(), 60) ? 'gelb' : ''}">Rezertifizierung ${dd(due)}</span>` : ''}
+      <div class="an-info">${an.bestanden ? `<span>${istTeilweise(an.status) ? 'Prüfung' : 'bestanden'} am ${dd(an.bestanden)}</span>` : ''}${istTeilweise(an.status) ? `<span class="${wdhBis(an) < heute() ? 'rot' : 'gelb'}">Wiederholung bis ${dd(wdhBis(an))}${an.wdhNotiz ? ` · ${esc(an.wdhNotiz)}` : ''}</span>` : ''}${due ? `<span class="${due < heute() ? 'rot' : due <= addDays(heute(), 60) ? 'gelb' : ''}">Rezertifizierung ${dd(due)}</span>` : ''}
         ${r ? `<a href="#/rechnung/${r.id}">${esc(r.nr || 'Rechnung')} · ${eur(r.summe)} ${reChip(r)}</a>` : ''}</div>
       ${knoepfe.length ? `<div class="an-btns">${knoepfe.join('')}</div>` : ''}</div>`;
   }).join('');
@@ -778,6 +788,7 @@ function pMehr() {
   return `<div class="liste karte flach">
       ${p('#/rechnungen', 'receipt', 'Rechnungen', `${offen.length} offen · ${ohneRechnung().length} Anmeldung(en) ohne Rechnung`)}
       ${p('#/rezert', 'award', 'Rezertifizierung', `${rz} in den nächsten 90 Tagen`)}
+      ${(() => { const l = pruefungListen(); const n = l.wdh.filter((x) => x.bis && x.bis <= addDays(heute(), 60)).length + l.offen.length; return p('#/pruefung', 'check', 'Prüfung', `${l.wdh.length} Wiederholer · ${l.lfd.length} in laufenden Kursen · ${l.offen.length} offen`, n ? `<em class="zahl">${n}</em>` : ''); })()}
       ${p('#/kurse', 'cap', 'Kurse', 'Termine, Teilnehmer, Prüfungsergebnisse')}
       ${p('#/ausbildungen', 'layers', 'Ausbildungen & Preise', `${S.ausbildungen.length} Ausbildungen`)}
       ${p('#/formular', 'file', 'Anmeldeformular', 'ausfüllbares PDF teilen oder per E-Mail senden')}
@@ -788,6 +799,32 @@ function pMehr() {
       ${p('#/verbindung', 'cloud', 'Verbindung & Daten', pc?.zeit ? `PC zuletzt aktiv ${vorWann(pc.zeit)}` : 'Dropbox, PC, App')}
     </div>
     <p class="hint mitte">Hand in Pfote · Handy-App ${VERSION}</p>`;
+}
+
+// ================= Prüfung =================
+function pruefungListen() {
+  const an = (S.anmeldungen || []).map((a) => ({ a, k: kunde(a.kundeId), ku: kurs(a.kursId) })).filter((x) => x.k);
+  const wdh = an.filter((x) => istTeilweise(x.a.status)).map((x) => ({ ...x, bis: wdhBis(x.a) })).sort((x, y) => (x.bis || '9').localeCompare(y.bis || '9'));
+  const pDat = (ku) => ku?.pruefung || zeitraum(ku || {}).bis || '9';
+  const lfd = an.filter((x) => x.a.status === 'angemeldet' && x.ku && kursStatus(x.ku) === 'läuft').sort((x, y) => pDat(x.ku).localeCompare(pDat(y.ku)));
+  const offen = an.filter((x) => x.a.status === 'angemeldet' && x.ku && kursStatus(x.ku) === 'abgeschlossen').sort((x, y) => pDat(x.ku).localeCompare(pDat(y.ku)));
+  return { wdh, lfd, offen };
+}
+function pPruefung() {
+  const { wdh, lfd, offen } = pruefungListen();
+  const t = heute();
+  const zl = ({ a, k, ku }, sub, rechts) => zeile({ href: `#/kunde/${k.id}`, links: avatar(k, a), titel: esc(kName(k)), sub, rechts });
+  const pDat = (ku) => ku?.pruefung || zeitraum(ku || {}).bis || '';
+  return `<section class="karte"><h2>Wiederholer (${wdh.length})</h2><p class="hint">Teilweise bestanden – Wiederholung innerhalb eines Jahres.</p>
+      <div class="liste">${wdh.map((x) => {
+        const wk = kurs(x.a.wdhKursId);
+        return zl(x, `${esc(aus(x.a.ausbildungId)?.kurz || '')} · ${x.a.status === 'teilweise_zert' ? 'mit' : 'ohne'} Zertifikat${x.a.wdhNotiz ? ` · ${esc(x.a.wdhNotiz)}` : ''}${wk ? ` · geplant: ${esc(wk.name)}` : ''}`,
+          `<span class="chip ${x.bis && x.bis < t ? 'bad' : x.bis && x.bis <= addDays(t, 60) ? 'warn' : ''}">bis ${dd(x.bis)}</span>`);
+      }).join('') || '<p class="leer">Keine Wiederholer.</p>'}</div></section>
+    <section class="karte"><h2>Laufende Kurse (${lfd.length})</h2><p class="hint">Prüfung steht noch an.</p>
+      <div class="liste">${lfd.map((x) => zl(x, `${esc(aus(x.a.ausbildungId)?.kurz || '')} · ${esc(x.ku.name)}`, pDat(x.ku) ? `<span class="chip">${ddKurz(pDat(x.ku))}</span>` : '')).join('') || '<p class="leer">Kein laufender Kurs mit offenen Prüfungen.</p>'}</div></section>
+    <section class="karte"><h2>Prüfung nicht abgelegt (${offen.length})</h2><p class="hint">Teams aus abgeschlossenen Kursen ohne Ergebnis.</p>
+      <div class="liste">${offen.map((x) => zl(x, `${esc(aus(x.a.ausbildungId)?.kurz || '')} · ${esc(x.ku.name)}`, `<button class="btn sm" data-act="ergebnis" data-id="${x.a.id}">Ergebnis</button>`)).join('') || '<p class="leer">Alle Teams haben ein Ergebnis.</p>'}</div></section>`;
 }
 
 // ================= Anmeldeformular =================
@@ -929,7 +966,7 @@ function rzErledigtSheet(anId) {
     body: `<div class="form">${fld('Datum', inp(ui.d, 'rz.datum', { type: 'date' }), 'halb')}${fld('Art', sel(ui.d, 'rz.art', [...preise.map((p) => [p.art, p.art]), ['Sonstiges', 'Sonstiges']], { attrs: 'data-r="rzArt"' }), 'halb')}
       ${fld('Notiz', inp(ui.d, 'rz.notiz'))}</div>
       ${sw(ui.d, 'rz.rechnung', 'Rechnung erstellen und senden', '')}${ui.d.rz.rechnung ? `<div class="form">${fld('Betrag €', inp(ui.d, 'rz.betrag', { type: 'number' }), 'halb')}</div>` : ''}
-      <p class="hint">Die nächste Erinnerung folgt ein Jahr nach diesem Datum.</p>`,
+      <p class="hint">Die nächste Erinnerung folgt ${dauerText(aus(an.ausbildungId)?.rezertMonate)} nach diesem Datum.</p>`,
     foot: `<button class="btn" data-act="sheetZu">Abbrechen</button><button class="btn primary" data-act="rzSpeichern">${ic('check', 18)}Eintragen</button>`,
   }));
 }
@@ -972,19 +1009,20 @@ function pKurs(id) {
 function pruefungSheet(kursId, nurId = '') {
   const k = kurs(kursId);
   const tn = anIm(kursId).filter((a) => aktiv(a) && !a.id.startsWith('p:')).filter((a) => !nurId || a.id === nurId);
-  ui.d.pr = { kursId, datum: k?.pruefung && k.pruefung <= heute() ? k.pruefung : heute(), wahl: Object.fromEntries(tn.map((a) => [a.id, nurId ? true : a.status === 'angemeldet'])) };
+  ui.d.pr = { kursId, status: 'bestanden', wdhNotiz: '', datum: k?.pruefung && k.pruefung <= heute() ? k.pruefung : heute(), wahl: Object.fromEntries(tn.map((a) => [a.id, nurId ? true : a.status === 'angemeldet'])) };
   oeffneSheet(() => ({
     title: nurId ? 'Prüfungsergebnis' : `Prüfung ${k?.name || ''}`,
-    body: `<div class="form">${fld('Bestanden am', inp(ui.d, 'pr.datum', { type: 'date' }))}</div>
+    body: `<div class="form">${fld('Ergebnis', sel(ui.d, 'pr.status', [['bestanden', 'bestanden'], ['teilweise_zert', 'teilweise bestanden mit Zertifikat'], ['teilweise', 'teilweise bestanden ohne Zertifikat'], ['nicht_bestanden', 'nicht bestanden']], { attrs: 'data-r="1"' }))}
+      ${mitDatum(ui.d.pr.status) ? fld('Prüfung am', inp(ui.d, 'pr.datum', { type: 'date' })) : ''}${istTeilweise(ui.d.pr.status) ? fld('Was muss wiederholt werden?', inp(ui.d, 'pr.wdhNotiz', { ph: 'z. B. Theorie' })) : ''}</div>
       <div class="auswahl">${tn.map((an) => { const kd = kunde(an.kundeId); return `<label class="check"><input type="checkbox" data-b="pr.wahl.${an.id}" data-t="bool" ${ui.d.pr.wahl[an.id] ? 'checked' : ''}><span><b>${esc(kName(kd))}</b><small>${esc(aus(an.ausbildungId)?.kurz || '')} · ${STATUS_AN[an.status] || ''}</small></span></label>`; }).join('')}</div>
-      <p class="hint">Bei „Bestanden“ wird die Erinnerung zur Rezertifizierung ein Jahr später automatisch vorgemerkt.</p>`,
-    foot: `<button class="btn" data-act="pruefungSetzen" data-s="nicht_bestanden">Nicht bestanden</button><button class="btn primary" data-act="pruefungSetzen" data-s="bestanden">${ic('check', 18)}Bestanden</button>`,
+      <p class="hint">${ui.d.pr.status === 'bestanden' ? `Die Erinnerung zur Rezertifizierung wird ${dauerText(S.ausbildungen[0]?.rezertMonate)} später automatisch vorgemerkt.` : istTeilweise(ui.d.pr.status) ? 'Die Prüfung muss innerhalb eines Jahres wiederholt werden. Das Team erscheint unter Mehr › Prüfung.' : ''}</p>`,
+    foot: `<button class="btn" data-act="sheetZu">Abbrechen</button><button class="btn primary" data-act="pruefungSetzen">${ic('check', 18)}Eintragen</button>`,
   }));
 }
 
 function pAusbildungen() {
   return S.ausbildungen.map((a) => `<section class="karte" style="--c:${AUS_FARBE[a.id] || '#8b6cf0'}"><div class="karte-h"><h2><span class="punkt"></span>${esc(a.name)}</h2></div>
-    ${kv([['Module', a.module.join(', ')], ['max. Teilnehmer', a.maxTN || '–'], ['Preise', (a.preise || []).map((p) => `ab ${p.ab}: <b>${eur(p.betrag)}</b>`).join('<br>')], ['Rezertifizierung', `alle ${a.rezertMonate || 12} Monate`], ['Rechnungstext', esc(a.leistung || '')]])}</section>`).join('') +
+    ${kv([['Module', a.module.join(', ')], ['max. Teilnehmer', a.maxTN || '–'], ['Preise', (a.preise || []).map((p) => `ab ${p.ab}: <b>${eur(p.betrag)}</b>`).join('<br>')], ['Rezertifizierung', `alle ${dauerText(a.rezertMonate)}`], ['Rechnungstext', esc(a.leistung || '')]])}</section>`).join('') +
     `<section class="karte"><h2>Rezertifizierung</h2>${kv((S.settings?.rezertPreise || []).map((p) => [esc(p.art), eur(p.betrag)]))}</section><p class="hint mitte">Preise werden am PC geändert.</p>`;
 }
 
@@ -1099,7 +1137,9 @@ function anmeldungSheet(an0, kundeId) {
     return `${an0 ? `<div class="form">${fld('Ausbildung', sel(ui.d, 'an.ausbildungId', S.ausbildungen.map((x) => [x.id, x.name]), { attrs: 'data-r="1"' }))}
       ${fld('Kurs', sel(ui.d, 'an.kursId', [...S.kurse].sort((x, y) => (zeitraum(x).von || '9').localeCompare(zeitraum(y).von || '9')).map((x) => [x.id, `${x.name} · ab ${dd(zeitraum(x).von)}`])))}</div>`
       : ausbildungKursFelder(ui.d, 'an')}
-      <div class="form">${an0 ? fld('Status', sel(ui.d, 'an.status', Object.entries(STATUS_AN), { attrs: 'data-r="1"' }), 'halb') : ''}${d.status === 'bestanden' ? fld('Bestanden am', inp(ui.d, 'an.bestanden', { type: 'date' }), 'halb') : ''}
+      <div class="form">${an0 ? fld('Status', sel(ui.d, 'an.status', Object.entries(STATUS_AN), { attrs: 'data-r="1"' }), 'halb') : ''}${mitDatum(d.status) ? fld(d.status === 'bestanden' ? 'Bestanden am' : 'Prüfung am', inp(ui.d, 'an.bestanden', { type: 'date' }), 'halb') : ''}
+      ${an0 && istTeilweise(d.status) ? `${fld('Was muss wiederholt werden?', inp(ui.d, 'an.wdhNotiz', { ph: 'z. B. praktischer Teil' }))}${fld('Wiederholung im Kurs', sel(ui.d, 'an.wdhKursId', [['', '– noch offen –'], ...[...S.kurse].filter((x) => kursStatus(x) !== 'abgeschlossen').sort((x, y) => (zeitraum(x).von || '9').localeCompare(zeitraum(y).von || '9')).map((x) => [x.id, `${x.name}${x.pruefung ? ` · Prüfung ${dd(x.pruefung)}` : ''}`])]))}
+        <p class="hint">Wiederholung innerhalb eines Jahres${d.bestanden ? `, also bis ${dd(addMonths(d.bestanden, 12))}` : ''}.</p>` : ''}
       ${an0 ? fld('Zahlung', sel(ui.d, 'an.zahlung', ZAHL_OPTS, { attrs: 'data-r="1"' }), 'halb') : ''}${fld(`Preis € (leer = ${a && k ? eur(preisFuer(a, +k.jahr, d.zahlung)) : 'laut Ausbildung'})`, inp(ui.d, 'an.preis', { type: 'number' }), 'halb')}
       ${an0 && d.zahlung === 'raten' ? `${fld('Anzahl Raten', inp(ui.d, 'an.ratenAnzahl', { type: 'number', t: 'int' }), 'halb')}${fld('je Rate €', inp(ui.d, 'an.ratenBetrag', { type: 'number' }), 'halb')}${fld('Erste Rate am', inp(ui.d, 'an.ratenAb', { type: 'date' }), 'halb')}` : ''}
       ${fld('Notiz', inp(ui.d, 'an.notiz'))}</div>`;
@@ -1202,7 +1242,8 @@ const A = {
     const d = ui.d.an;
     if (!d.ausbildungId || !d.kursId) return toast('Bitte Ausbildung und Kurs wählen.', 'bad');
     const { rechnung: re, ...x } = d;
-    if (x.status !== 'bestanden') x.bestanden = '';
+    if (!mitDatum(x.status)) x.bestanden = '';
+    else if (!x.bestanden) x.bestanden = kurs(x.kursId)?.pruefung || heute();
     sheetZu();
     const k = kunde(x.kundeId);
     await senden('handyAnmeldung', { anmeldung: x, rechnung: !x.id && !!re }, `${x.id ? 'Anmeldung geändert' : 'Neue Anmeldung'}: ${kName(k)} · ${aus(x.ausbildungId)?.kurz} ${kurs(x.kursId)?.name}`);
@@ -1214,11 +1255,11 @@ const A = {
     const d = ui.d.pr;
     const ids = Object.entries(d.wahl).filter(([, v]) => v).map(([k]) => k);
     if (!ids.length) return toast('Bitte mindestens ein Team auswählen.', 'bad');
-    if (el.dataset.s === 'bestanden' && !d.datum) return toast('Bitte das Datum angeben.', 'bad');
+    const s = d.status || 'bestanden';
+    if (mitDatum(s) && !d.datum) return toast('Bitte das Datum angeben.', 'bad');
     sheetZu();
-    const s = el.dataset.s;
-    await senden('handyPruefung', { anmeldungIds: ids, status: s, datum: d.datum }, `${ids.length} Team(s) ${s === 'bestanden' ? `bestanden am ${dd(d.datum)}` : 'nicht bestanden'} (${kurs(d.kursId)?.name || ''})`);
-    toast(s === 'bestanden' ? 'Eingetragen – Erinnerung in einem Jahr wird vorgemerkt' : 'Eingetragen', 'ok');
+    await senden('handyPruefung', { anmeldungIds: ids, status: s, datum: d.datum, wdhNotiz: istTeilweise(s) ? d.wdhNotiz || '' : '' }, `${ids.length} Team(s) ${STATUS_AN[s]}${mitDatum(s) ? ` am ${dd(d.datum)}` : ''} (${kurs(d.kursId)?.name || ''})`);
+    toast(s === 'bestanden' ? `Eingetragen – Erinnerung in ${dauerText(S.ausbildungen[0]?.rezertMonate)} wird vorgemerkt` : istTeilweise(s) ? 'Eingetragen – Wiederholung innerhalb eines Jahres' : 'Eingetragen', 'ok');
   },
   // Rechnungen
   rechnungNeu: (el) => rechnungNeuSheet(el.dataset.id),
