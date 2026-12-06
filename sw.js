@@ -1,8 +1,8 @@
 // Hand in Pfote – Handy-App: Programmdateien für den Start ohne Netz zwischenspeichern.
 // Kundendaten werden hier nicht gespeichert (die kommen direkt aus der Dropbox).
-const VERSION = 'hip-handy-1.3.1';
+const VERSION = 'hip-handy-1.4.0';
 const DATEIEN = ['./', './index.html', './app.css', './app.js', './lib.js', './dbx.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
+  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/held-hund.webp', './fonts/allura-latin-400-normal.woff2',
   './fonts/ibm-plex-sans-latin-400-normal.woff2', './fonts/ibm-plex-sans-latin-500-normal.woff2', './fonts/ibm-plex-sans-latin-600-normal.woff2',
   './fonts/ibm-plex-sans-latin-700-normal.woff2', './fonts/ibm-plex-sans-condensed-latin-600-normal.woff2', './fonts/ibm-plex-sans-condensed-latin-700-normal.woff2'];
 

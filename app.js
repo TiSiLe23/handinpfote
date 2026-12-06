@@ -7,7 +7,7 @@ import {
 } from './lib.js';
 import * as X from './dbx.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 // Ausfüllbare Formulare (legt der PC im Ordner „Vorlagen“ ab)
 const FORMULARE = {
   orientierung: { rel: 'Vorlagen/Anmeldung Orientierungsseminar Hand in Pfote.pdf', titel: 'Anmeldung zum Orientierungsseminar', kurz: 'Orientierungsseminar', ab: '1.5',
@@ -322,6 +322,7 @@ function render() {
   ui.letzteSeite = key;
   if (neu) window.scrollTo(0, ui.scroll[key] || 0);
   document.body.dataset.seite = r.p;
+  document.body.classList.toggle('oben', window.scrollY < 8);
   while (after.length) { try { after.shift()(); } catch (e) { console.error(e); } }
 }
 function renderKopf(r = route()) {
@@ -384,7 +385,6 @@ function pStart() {
   const rz = Object.values(S.rezertFaellig).filter((d) => d <= addDays(t, 60)).length;
   const fj = freigabeJobs().length;
   const ev = events().filter((e) => e.bis >= t).slice(0, 6);
-  const tile = (href, label, wert, sub, cls = '') => `<a class="kpi ${cls}" href="${href}"><small>${label}</small><b>${wert}</b><span>${sub}</span></a>`;
   // Zu erledigen
   const todo = [];
   for (const k of S.kurse) if (k.pruefung && k.pruefung < t && anIm(k.id).some((a) => a.status === 'angemeldet')) todo.push(zeile({ href: `#/kurs/${k.id}`, links: `<span class="zi warn">${ic('award')}</span>`, titel: `Prüfungsergebnisse eintragen`, sub: `${esc(k.name)} · Prüfung am ${dd(k.pruefung)}` }));
@@ -394,34 +394,58 @@ function pStart() {
   const ohne = ohneRechnung().filter((a) => !a._p);
   if (ohne.length) todo.push(zeile({ href: '#/rechnungen/ohne', links: `<span class="zi">${ic('receipt')}</span>`, titel: `${ohne.length} Anmeldung(en) ohne Rechnung`, sub: 'Rechnung erstellen' }));
   const gruss = h < 11 ? 'Guten Morgen' : h < 18 ? 'Guten Tag' : 'Guten Abend';
-  return `<section class="hallo"><h1>${gruss}${name ? `, ${esc(name)}` : ''}</h1><p>${ddLang(t)}</p></section>
-    ${statusKarte()}
-    <div class="kpis">
-      ${tile('#/eingang', 'Posteingang', neu, neu === 1 ? 'neuer Vertrag' : 'neue Verträge', neu ? 'hell' : '')}
-      ${tile('#/rechnungen', 'Offene Rechnungen', eur(summe).replace(',00', ''), `${offen.length} Rechnung(en)`)}
-      ${tile('#/rezert', 'Rezertifizierung', rz, 'in den nächsten 60 Tagen', rz ? 'gelb' : '')}
-      ${tile('#/versand', 'Zur Freigabe', fj, fj ? 'E-Mails warten' : 'alles versendet', fj ? 'gelb' : '')}
+  const kachel = (href, farbe, icon, wert, label) => `<a class="kachel ${farbe}" href="${href}"><span class="k-ic">${ic(icon, 25)}</span>
+    <span class="k-tx"><b class="${String(wert).length > 6 ? 'lang' : ''}">${wert}</b><small>${label}</small></span><span class="k-pf">${ic('right', 15)}</span></a>`;
+  return `<section class="held">
+      <img class="held-bild" src="icons/held-hund.webp" alt="" width="544" height="363" decoding="async">
+      <div class="held-t"><h1 class="schrift">${gruss}${name ? `,<span class="name">${esc(name)}${HERZ}</span>` : HERZ}</h1>${SCHWUNG}</div>
+    </section>
+    ${statusKarte(true)}
+    <div class="kpis kacheln">
+      ${kachel('#/eingang', 'lila', 'inbox', neu, 'Posteingang')}
+      ${kachel('#/rechnungen', 'gruen', 'rechner', eur(summe).replace(',00', ''), 'Offene Rechnungen')}
+      ${kachel('#/rezert', 'orange', 'cal', rz, 'Rezerti&shy;fizierung in 60 Tagen')}
+      ${kachel('#/versand', 'blau', 'send', fj, 'zur Freigabe')}
     </div>
-    <div class="schnell"><a class="btn primary groß" href="#/foto">${ic('camera', 22)}<span>Vertrag fotografieren</span></a>
-      <div class="zwei">${btn('kundeNeu', 'Neuer Kunde', { icon: 'plus' })}${btn('terminNeu', 'Termin', { icon: 'cal' })}</div></div>
+    <a class="btn foto-btn" href="#/foto">${ic('camera', 26)}<span>Vertrag fotografieren</span></a>
+    ${PFOTENLINIE}
+    <div class="zwei start-zwei">${btn('kundeNeu', 'Neuer Kunde', { icon: 'plus' })}${btn('terminNeu', 'Termin', { icon: 'cal' })}</div>
     ${todo.length ? `<section class="karte"><h2>Zu erledigen</h2><div class="liste">${todo.join('')}</div></section>` : ''}
     <section class="karte"><div class="karte-h"><h2>Nächste Termine</h2><a class="link" href="#/kalender">Kalender</a></div>
       ${ev.length ? `<div class="liste">${ev.map(agendaZeile).join('')}</div>` : '<p class="leer">Keine Termine.</p>'}</section>`;
 }
 
-function statusKarte() {
+// Verzierungen der Übersicht (Herz, Schwung mit Pfote, Pfotenlinie)
+const PFOTE = (x, y, s, f) => `<g transform="translate(${x} ${y}) scale(${s})" fill="${f}"><ellipse cx="12" cy="15.5" rx="4.6" ry="3.8"/><circle cx="6.2" cy="10.2" r="1.9"/><circle cx="9.6" cy="6.6" r="1.9"/><circle cx="14.4" cy="6.6" r="1.9"/><circle cx="17.8" cy="10.2" r="1.9"/></g>`;
+const HERZ = `<svg class="herz" viewBox="0 0 40 36" aria-hidden="true"><path d="M20 33C9 24 3 18 3 11.5 3 6.5 7 3 11.5 3 15 3 18 5 20 8.5 22 5 25 3 28.5 3 33 3 37 6.5 37 11.5 37 18 31 24 20 33Z" fill="none" stroke="#f4eeff" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
+const SCHWUNG = `<svg class="schwung" viewBox="0 0 240 34" aria-hidden="true"><defs><linearGradient id="sw-g" x1="0" x2="1"><stop offset="0" stop-color="#b28eff" stop-opacity="0"/><stop offset=".35" stop-color="#c9b3ff" stop-opacity=".9"/><stop offset="1" stop-color="#ffffff" stop-opacity=".9"/></linearGradient></defs>
+  <path d="M2 30C60 16 120 12 168 18" fill="none" stroke="url(#sw-g)" stroke-width="1.8" stroke-linecap="round"/><path d="M196 14C210 10 222 6 236 2" fill="none" stroke="#e9e0ff" stroke-opacity=".75" stroke-width="1.4" stroke-linecap="round"/>${PFOTE(170, 6, 1.05, '#ffffff')}</svg>`;
+const PFOTENLINIE = `<div class="pfotenlinie" aria-hidden="true"><svg viewBox="0 0 360 44"><defs><linearGradient id="pl-g" x1="0" x2="1"><stop offset="0" stop-color="#b28eff" stop-opacity=".15"/><stop offset=".5" stop-color="#c9b3ff" stop-opacity=".85"/><stop offset="1" stop-color="#b28eff" stop-opacity=".15"/></linearGradient></defs>
+  <path d="M40 30C110 12 170 40 218 30M248 26C280 18 300 22 322 28" fill="none" stroke="url(#pl-g)" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M233 34C222 26 216 21 216 15.5 216 11.5 219 9 222.5 9 225.5 9 227.6 10.8 233 15 238.4 10.8 240.5 9 243.5 9 247 9 250 11.5 250 15.5 250 21 244 26 233 34Z" fill="none" stroke="#f4eeff" stroke-width="1.8" stroke-linejoin="round"/>
+  ${PFOTE(4, 10, 1.25, '#9d7cf0')}${PFOTE(328, 8, 1.25, '#9d7cf0')}</svg></div>`;
+
+function statusKarte(gross = false) {
   const z = X.zustand;
   const out = [];
-  if (z.fehler && /Keine Verbindung zum Internet/.test(z.fehler)) out.push(`<div class="note">${ic('cloud')}<p><b>Kein Netz.</b> Angezeigt wird der Stand ${z.stand ? `von ${vorWann(z.stand)}` : 'vom letzten Abgleich'}.</p></div>`);
-  else if (z.fehler) out.push(`<div class="note bad">${ic('alert')}<p><b>Abgleich fehlgeschlagen.</b> ${esc(z.fehler)} <span class="muted">Angezeigt wird der letzte Stand${z.stand ? ` (${vorWann(z.stand)})` : ''}.</span></p></div>`);
-  if (X.ausgang.length) out.push(`<a class="note warn" href="#/auftraege">${ic('cloud')}<p><b>${X.ausgang.length} Änderung(en) noch auf dem Handy.</b> ${esc(z.ausgangFehler || 'Werden gerade übertragen …')}</p></a>`);
+  // gross = Übersicht: Kopfzeile fett, darunter eine kurze Zeile, Pfeil rechts
+  const karte = (cls, icon, titel, text, kurz, href) => {
+    const inner = gross ? `<span class="n-ic">${ic(icon, 30)}</span><p><b>${titel}</b><small>${kurz}</small></p>${href ? `<span class="n-pf">${ic('right', 18)}</span>` : ''}`
+      : `${ic(icon)}<p><b>${titel}</b> ${text}</p>`;
+    return href ? `<a class="note ${cls} ${gross ? 'gross' : ''}" href="${href}">${inner}</a>` : `<div class="note ${cls} ${gross ? 'gross' : ''}">${inner}</div>`;
+  };
+  if (z.fehler && /Keine Verbindung zum Internet/.test(z.fehler)) out.push(karte('', 'cloud', 'Kein Netz.', `Angezeigt wird der Stand ${z.stand ? `von ${vorWann(z.stand)}` : 'vom letzten Abgleich'}.`, `Stand ${z.stand ? vorWann(z.stand) : 'vom letzten Abgleich'}`));
+  else if (z.fehler) out.push(karte('bad', 'alert', 'Abgleich fehlgeschlagen.', `${esc(z.fehler)} <span class="muted">Angezeigt wird der letzte Stand${z.stand ? ` (${vorWann(z.stand)})` : ''}.</span>`, esc(z.fehler)));
+  if (X.ausgang.length) out.push(karte('warn', 'cloud', `${X.ausgang.length} Änderung(en) noch auf dem Handy.`, esc(z.ausgangFehler || 'Werden gerade übertragen …'), esc(z.ausgangFehler || 'Werden gerade übertragen …'), '#/auftraege'));
   const p = X.pending();
   const pc = z.pc;
   const pcAlt = pc?.zeit ? (Date.now() - new Date(pc.zeit)) / 36e5 : null;
   if (p.length) {
-    out.push(`<a class="note info" href="#/auftraege">${ic('hourglass')}<p><b>${p.length} Änderung(en) warten auf den PC.</b> ${pc?.zeit ? `PC zuletzt aktiv ${vorWann(pc.zeit)}.` : 'Der PC war noch nicht online.'} Sie werden ausgeführt, sobald „Hand in Pfote“ am PC läuft.</p></a>`);
+    out.push(karte('info', 'hourglass', `${p.length} Änderung(en) warten auf den PC${gross ? '' : '.'}`,
+      `${pc?.zeit ? `PC zuletzt aktiv ${vorWann(pc.zeit)}.` : 'Der PC war noch nicht online.'} Sie werden ausgeführt, sobald „Hand in Pfote“ am PC läuft.`,
+      pc?.zeit ? `Zuletzt aktiv: ${stamp(pc.zeit)}` : 'Der PC war noch nicht online.', '#/auftraege'));
   } else if (pcAlt !== null && pcAlt > 48) {
-    out.push(`<div class="note">${ic('pc')}<p>PC zuletzt aktiv ${vorWann(pc.zeit)}. Rechnungen und Erinnerungen gehen raus, sobald das Programm am PC läuft.</p></div>`);
+    out.push(karte('', 'pc', `PC zuletzt aktiv ${vorWann(pc.zeit)}`, 'Rechnungen und Erinnerungen gehen raus, sobald das Programm am PC läuft.', 'Rechnungen gehen raus, sobald das Programm läuft.'));
   }
   return out.join('');
 }
@@ -1477,6 +1501,10 @@ document.addEventListener('input', eingabe);
 document.addEventListener('change', eingabe);
 document.addEventListener('focusout', () => setTimeout(() => { if (ui.renderOffen && !document.activeElement?.closest?.('#main input, #main textarea, #main select')) render(); }, 150));
 window.addEventListener('hashchange', () => { if (sheetOffen()) { ui.sheetFn = null; closeSheet(); } render(); });
+// Kopfzeile der Übersicht ist ganz oben durchsichtig (Bild darunter), beim Scrollen wieder dunkel
+const obenPruefen = () => document.body.classList.toggle('oben', window.scrollY < 8);
+window.addEventListener('scroll', obenPruefen, { passive: true });
+obenPruefen();
 window.addEventListener('online', () => { X.ausgangSenden(); sync(false); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && X.verbunden() && X.seitAbgleich() > 20000) sync(false); });
 X.beobachten(() => { S = ansicht(); if (!sheetOffen()) render(); else renderKopf(); });
